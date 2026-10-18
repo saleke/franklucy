@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser, hashPassword } from "@/lib/auth";
+import { getCurrentUser, hashPassword, isValidNewPassword } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { requirePermission } from "@/lib/permissions";
+import { BranchAccessError, requireBranchAccess, requirePermission } from "@/lib/permissions";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +17,9 @@ export async function GET() {
     }
 
     const employees = await db.employee.findMany({
+      where: user.isOwner ? undefined : { branchAssignments: { some: {
+        endDate: null, branchId: { in: user.allowedBranches.map(({ id }) => id) },
+      } } },
       include: {
         user: {
           select: {
@@ -107,9 +110,9 @@ export async function POST(request: Request) {
       );
     }
 
-    if (password.length < 6) {
+    if (!isValidNewPassword(password)) {
       return NextResponse.json(
-        { error: "Password must be at least 6 characters long." },
+        { error: "Choose a non-default password of at least 12 characters and no more than 72 bytes." },
         { status: 400 }
       );
     }
@@ -150,13 +153,15 @@ export async function POST(request: Request) {
       where: { id: branchId },
     });
 
-    if (!branch) {
-      return NextResponse.json({ error: "Selected branch does not exist." }, { status: 400 });
+    if (!branch || branch.status !== "ACTIVE") {
+      return NextResponse.json({ error: "Select an active branch." }, { status: 400 });
     }
+    if (!user.isOwner) await requireBranchAccess(user.id, branch.id);
 
     const passwordHash = await hashPassword(password);
 
     const newStaff = await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(91354013)::text`;
       const employeeCount = await tx.employee.count();
       const paddedNum = String(employeeCount + 1).padStart(4, "0");
       const employeeNumber = `EMP-${branch.code}-${paddedNum}`;
@@ -227,7 +232,7 @@ export async function POST(request: Request) {
     console.error("Create employee error:", error);
     return NextResponse.json(
       { error: error.message || "Failed to create employee." },
-      { status: error.name === "AuthorizationError" ? 403 : 500 }
+      { status: error.name === "AuthorizationError" || error instanceof BranchAccessError ? 403 : 500 }
     );
   }
 }

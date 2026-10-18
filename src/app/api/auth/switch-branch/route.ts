@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser, setSessionCookie } from "@/lib/auth";
-import { db } from "@/lib/db";
 
 export async function POST(request: Request) {
   try {
@@ -23,7 +22,7 @@ export async function POST(request: Request) {
       );
     }
 
-    await setSessionCookie(user.id, branchId);
+    await setSessionCookie(user.id, branchId, user.sessionExpiresAt);
 
     return NextResponse.json({ success: true, activeBranchId: branchId });
   } catch (error) {

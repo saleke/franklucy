@@ -54,7 +54,7 @@ export const EmployeeTab: React.FC<EmployeeTabProps> = ({
   const [addFirstName, setAddFirstName] = useState("");
   const [addLastName, setAddLastName] = useState("");
   const [addEmail, setAddEmail] = useState("");
-  const [addPassword, setAddPassword] = useState("Password123!");
+  const [addPassword, setAddPassword] = useState("");
   const [addPhone, setAddPhone] = useState("");
   const [addRole, setAddRole] = useState("CASHIER");
   const [addBranchId, setAddBranchId] = useState(branches[0]?.id || "");
@@ -109,7 +109,7 @@ export const EmployeeTab: React.FC<EmployeeTabProps> = ({
     setAddFirstName("");
     setAddLastName("");
     setAddEmail("");
-    setAddPassword("Password123!");
+    setAddPassword("");
     setAddPhone("");
     setAddRole("CASHIER");
     setAddBranchId(branches[0]?.id || "");
@@ -699,7 +699,8 @@ export const EmployeeTab: React.FC<EmployeeTabProps> = ({
                     <input
                       type="password"
                       required
-                      minLength={6}
+                      minLength={12}
+                      autoComplete="new-password"
                       placeholder="Min 6 characters"
                       value={addPassword}
                       onChange={(e) => setAddPassword(e.target.value)}

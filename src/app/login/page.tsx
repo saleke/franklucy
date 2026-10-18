@@ -1,15 +1,14 @@
 "use client";
 
 import React, { useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Lock, Mail, AlertCircle, ArrowRight, ShieldCheck, Eye, EyeOff } from "lucide-react";
+import { Lock, Mail, AlertCircle, ArrowRight, Eye, EyeOff } from "lucide-react";
 import { BrandLogo } from "@/components/ui/brand-logo";
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("owner@franklucy.com");
-  const [password, setPassword] = useState("Password123!");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -45,15 +44,6 @@ export default function LoginPage() {
     await performLogin(email, password);
   };
 
-  const setDemoAccount = async (roleEmail: string, immediateLogin = false) => {
-    setEmail(roleEmail);
-    setPassword("Password123!");
-    setError(null);
-    if (immediateLogin) {
-      await performLogin(roleEmail, "Password123!");
-    }
-  };
-
   return (
     <div className="min-h-screen bg-background relative flex flex-col justify-center py-12 sm:px-6 lg:px-8 overflow-hidden">
       {/* Ambient background lighting mesh */}
@@ -82,13 +72,15 @@ export default function LoginPage() {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-text-secondary mb-1.5">
-                Work Email
+              <label htmlFor="login-email" className="block text-xs font-bold uppercase tracking-wider text-text-secondary mb-1.5">
+                Work email or username
               </label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-text-muted absolute left-3 top-3 pointer-events-none" />
                 <input
-                  type="email"
+                  id="login-email"
+                  type="text"
+                  autoComplete="username"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -99,13 +91,15 @@ export default function LoginPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-text-secondary mb-1.5">
+              <label htmlFor="login-password" className="block text-xs font-bold uppercase tracking-wider text-text-secondary mb-1.5">
                 Password
               </label>
               <div className="relative">
                 <Lock className="w-4 h-4 text-text-muted absolute left-3 top-3 pointer-events-none" />
                 <input
+                  id="login-password"
                   type={showPassword ? "text" : "password"}
+                  autoComplete="current-password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -139,84 +133,11 @@ export default function LoginPage() {
 
             <div className="pt-2 text-center">
               <p className="text-xs text-text-secondary">
-                Don&apos;t have an account?{" "}
-                <Link
-                  href="/signup"
-                  className="text-brand hover:text-brand-hover font-bold transition-colors underline"
-                >
-                  Create an account / Sign up
-                </Link>
+                Need an account? Contact your FrankLucy administrator.
               </p>
             </div>
           </form>
 
-          {/* Quick Role Switcher */}
-          <div className="mt-6 pt-5 border-t border-white/10">
-            <div className="flex items-center justify-between mb-2.5">
-              <div className="flex items-center gap-1.5 text-[11px] font-bold text-text-muted uppercase tracking-wider">
-                <ShieldCheck className="w-3.5 h-3.5 text-brand" />
-                <span>Instant 1-Click Test Access</span>
-              </div>
-              <span className="text-[10px] text-brand font-medium">Click to enter</span>
-            </div>
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => setDemoAccount("owner@franklucy.com", true)}
-                className="p-2.5 rounded-lg border border-white/5 bg-surface-elevated/40 hover:bg-surface-elevated hover:border-amber-400/40 text-left transition-all group"
-              >
-                <div className="flex items-center justify-between">
-                  <p className="font-bold text-text-primary group-hover:text-amber-300 transition-colors">👑 Owner</p>
-                  <ArrowRight className="w-3 h-3 text-text-muted group-hover:text-amber-300 transition-colors" />
-                </div>
-                <p className="text-[10px] text-text-muted truncate mt-0.5">
-                  Global Oversight
-                </p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDemoAccount("manager@franklucy.com", true)}
-                className="p-2.5 rounded-lg border border-white/5 bg-surface-elevated/40 hover:bg-surface-elevated hover:border-sky-400/40 text-left transition-all group"
-              >
-                <div className="flex items-center justify-between">
-                  <p className="font-bold text-text-primary group-hover:text-sky-300 transition-colors">👔 Manager</p>
-                  <ArrowRight className="w-3 h-3 text-text-muted group-hover:text-sky-300 transition-colors" />
-                </div>
-                <p className="text-[10px] text-text-muted truncate mt-0.5">
-                  Branch Control
-                </p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDemoAccount("cashier@franklucy.com", true)}
-                className="p-2.5 rounded-lg border border-white/5 bg-surface-elevated/40 hover:bg-surface-elevated hover:border-emerald-400/40 text-left transition-all group"
-              >
-                <div className="flex items-center justify-between">
-                  <p className="font-bold text-text-primary group-hover:text-emerald-300 transition-colors">💳 Cashier</p>
-                  <ArrowRight className="w-3 h-3 text-text-muted group-hover:text-emerald-300 transition-colors" />
-                </div>
-                <p className="text-[10px] text-text-muted truncate mt-0.5">
-                  POS & Sales
-                </p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDemoAccount("stock@franklucy.com", true)}
-                className="p-2.5 rounded-lg border border-white/5 bg-surface-elevated/40 hover:bg-surface-elevated hover:border-purple-400/40 text-left transition-all group"
-              >
-                <div className="flex items-center justify-between">
-                  <p className="font-bold text-text-primary group-hover:text-purple-300 transition-colors">📦 Stockkeeper</p>
-                  <ArrowRight className="w-3 h-3 text-text-muted group-hover:text-purple-300 transition-colors" />
-                </div>
-                <p className="text-[10px] text-text-muted truncate mt-0.5">
-                  Warehouse
-                </p>
-              </button>
-            </div>
-          </div>
         </div>
       </div>
     </div>

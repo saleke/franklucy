@@ -6,7 +6,8 @@ export async function POST(request: Request) {
   try {
     const { email, password } = await request.json();
 
-    if (!email || !password) {
+    if (typeof email !== "string" || !email.trim() || email.length > 320 ||
+        typeof password !== "string" || !password || Buffer.byteLength(password) > 72) {
       return NextResponse.json(
         { error: "Email and password are required." },
         { status: 400 }
@@ -25,7 +26,8 @@ export async function POST(request: Request) {
         employee: {
           include: {
             branchAssignments: {
-              where: { endDate: null },
+              where: { endDate: null, startDate: { lte: new Date() }, branch: { status: "ACTIVE" } },
+              orderBy: { startDate: "desc" },
             },
           },
         },
@@ -35,7 +37,7 @@ export async function POST(request: Request) {
       },
     });
 
-    if (!user || user.status !== "ACTIVE") {
+    if (!user || user.status !== "ACTIVE" || user.employee?.status !== "ACTIVE" || user.roles.length === 0) {
       return NextResponse.json(
         { error: "Invalid email or password." },
         { status: 401 }
@@ -64,19 +66,23 @@ export async function POST(request: Request) {
       }
     }
 
-    await setSessionCookie(user.id, initialBranchId);
+    if (!initialBranchId) {
+      return NextResponse.json({ error: "Your account has no active branch. Contact your administrator." }, { status: 403 });
+    }
 
     // Record login audit
     await db.auditLog.create({
       data: {
         action: "USER_LOGGED_IN",
         userId: user.id,
-        branchId: initialBranchId ?? null,
+        branchId: initialBranchId,
         entityType: "USER",
         entityId: user.id,
         description: `User ${user.email} authenticated successfully`,
       },
     });
+
+    await setSessionCookie(user.id, initialBranchId);
 
     return NextResponse.json({
       success: true,
