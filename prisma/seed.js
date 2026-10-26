@@ -1,130 +1,19 @@
 const { PrismaClient } = require("@prisma/client");
 const bcrypt = require("bcryptjs");
+const { initializeRoles } = require("./roles");
 
-const prisma = new PrismaClient();
+const db = new PrismaClient();
 
-async function main() {
+async function seed(prisma, password) {
+  await prisma.$queryRaw`SELECT pg_advisory_xact_lock(91354012)::text`;
+  const counts = await Promise.all([
+    prisma.user.count(), prisma.branch.count(), prisma.product.count(), prisma.customer.count(),
+  ]);
+  if (counts.some(Boolean)) throw new Error("Demo seed requires an empty business database.");
   console.log("🌱 Starting FrankLucy database seed...");
 
-  // 1. Roles
-  const roles = [
-    { name: "OWNER", description: "Full business ownership and global visibility" },
-    { name: "MANAGER", description: "Branch operations, reconciliations, approvals, transfers" },
-    { name: "CASHIER", description: "Point of sale operations, payments, and invoice creation" },
-    { name: "STOCKKEEPER", description: "Warehouse receiving, damage logging, stock counts" },
-    { name: "SALESPERSON", description: "Frontline sales & inventory associate: POS sales, stock receiving, customer service" },
-  ];
-
-  for (const r of roles) {
-    await prisma.role.upsert({
-      where: { name: r.name },
-      update: { description: r.description },
-      create: r,
-    });
-  }
-  console.log("✓ Roles seeded");
-
-  // 2. Permissions
-  const permissions = [
-    "sales.create", "sales.view",
-    "inventory.view", "inventory.receive", "inventory.opening_stock",
-    "inventory.damage", "inventory.expiry", "inventory.count",
-    "inventory.adjust", "inventory.adjust.approve",
-    "transfers.create", "transfers.view",
-    "customers.view", "customers.create", "customers.payment",
-    "attendance.view", "attendance.clock", "attendance.correct", "attendance.correct.approve",
-    "cash.reconcile", "cash.handover", "cash.session.open", "cash.session.close",
-    "employees.view", "employees.manage",
-    "branches.manage", "products.manage",
-    "prices.change", "discounts.approve",
-    "returns.create", "refunds.approve",
-    "reports.view", "activity.view", "audit.view"
-  ];
-
-  for (const p of permissions) {
-    await prisma.permission.upsert({
-      where: { name: p },
-      update: {},
-      create: { name: p, description: `Permission to ${p}` },
-    });
-  }
-  console.log("✓ Permissions seeded");
-
-  // Map permissions to roles
-  const ownerRole = await prisma.role.findUnique({ where: { name: "OWNER" } });
-  const managerRole = await prisma.role.findUnique({ where: { name: "MANAGER" } });
-  const cashierRole = await prisma.role.findUnique({ where: { name: "CASHIER" } });
-  const stockRole = await prisma.role.findUnique({ where: { name: "STOCKKEEPER" } });
-  const salespersonRole = await prisma.role.findUnique({ where: { name: "SALESPERSON" } });
-
-  const allPerms = await prisma.permission.findMany();
-
-  // Clear existing role permissions for clean idempotency
-  await prisma.rolePermission.deleteMany({});
-
-  // Owner gets all
-  for (const p of allPerms) {
-    await prisma.rolePermission.create({
-      data: { roleId: ownerRole.id, permissionId: p.id },
-    });
-  }
-
-  // Manager permissions
-  const managerPermNames = [
-    "sales.create", "sales.view", "inventory.view", "inventory.receive",
-    "inventory.damage", "inventory.expiry", "inventory.count", "inventory.adjust",
-    "inventory.adjust.approve", "transfers.create", "transfers.view",
-    "customers.view", "customers.create", "customers.payment",
-    "attendance.view", "attendance.clock", "attendance.correct", "attendance.correct.approve",
-    "cash.reconcile", "cash.handover", "cash.session.open", "cash.session.close", "employees.view",
-    "prices.change", "discounts.approve", "returns.create", "refunds.approve",
-    "reports.view", "activity.view"
-  ];
-  for (const p of allPerms.filter(x => managerPermNames.includes(x.name))) {
-    await prisma.rolePermission.create({
-      data: { roleId: managerRole.id, permissionId: p.id },
-    });
-  }
-
-  // Cashier permissions
-  const cashierPermNames = [
-    "sales.create", "sales.view", "customers.view", "customers.create",
-    "customers.payment", "attendance.clock", "cash.session.open", "cash.session.close"
-  ];
-  for (const p of allPerms.filter(x => cashierPermNames.includes(x.name))) {
-    await prisma.rolePermission.create({
-      data: { roleId: cashierRole.id, permissionId: p.id },
-    });
-  }
-
-  // Stockkeeper permissions
-  const stockPermNames = [
-    "inventory.view", "inventory.receive", "inventory.damage",
-    "inventory.expiry", "inventory.count", "transfers.create",
-    "transfers.view", "attendance.clock", "activity.view"
-  ];
-  for (const p of allPerms.filter(x => stockPermNames.includes(x.name))) {
-    await prisma.rolePermission.create({
-      data: { roleId: stockRole.id, permissionId: p.id },
-    });
-  }
-
-  // Salesperson permissions (combined frontline retail duties)
-  const salespersonPermNames = [
-    "sales.create", "sales.view",
-    "inventory.view", "inventory.receive", "inventory.count",
-    "transfers.create", "transfers.view",
-    "customers.view", "customers.create", "customers.payment",
-    "attendance.clock",
-    "cash.session.open", "cash.session.close",
-    "activity.view"
-  ];
-  for (const p of allPerms.filter(x => salespersonPermNames.includes(x.name))) {
-    await prisma.rolePermission.create({
-      data: { roleId: salespersonRole.id, permissionId: p.id },
-    });
-  }
-  console.log("✓ Role permissions mapped (including SALESPERSON)");
+  const { OWNER: ownerRole, MANAGER: managerRole, CASHIER: cashierRole, STOCKKEEPER: stockRole } =
+    await initializeRoles(prisma);
 
   // 3. Branches
   const mainBranch = await prisma.branch.upsert({
@@ -176,8 +65,7 @@ async function main() {
   console.log("✓ Branches and sequence generators ready");
 
   // 4. Staff Users & Employees
-  const salt = await bcrypt.genSalt(10);
-  const commonPassword = await bcrypt.hash("Password123!", salt);
+  const commonPassword = await bcrypt.hash(password, 12);
 
   const staff = [
     {
@@ -225,7 +113,7 @@ async function main() {
   for (const s of staff) {
     const user = await prisma.user.upsert({
       where: { email: s.email },
-      update: { passwordHash: commonPassword },
+      update: {},
       create: {
         email: s.email,
         username: s.email.split("@")[0],
@@ -261,7 +149,7 @@ async function main() {
           data: {
             employeeId: emp.id,
             branchId: b.id,
-            startDate: new Date("2026-01-01"),
+            startDate: new Date(),
             reason: "Initial baseline appointment",
           },
         });
@@ -270,7 +158,6 @@ async function main() {
   }
   console.log("✓ Employees and user accounts seeded");
 
-  // 5. Products catalog
   // 5. Products catalog with bulk and piece units
   const products = [
     { sku: "HEIN-CRATE", name: "Heineken Premium Lager", category: "Beer", inventoryUnit: "CRATE", bulkUnit: "CRATE", pieceUnit: "BOTTLE", piecesPerBulk: 24 },
@@ -328,14 +215,9 @@ async function main() {
     const mStockPieces = mConfig.stock * piecesPerBulk;
     const mReorderPieces = mConfig.reorder * piecesPerBulk;
 
-    const bpMain = await prisma.branchProduct.upsert({
+    await prisma.branchProduct.upsert({
       where: { branchId_productId: { branchId: mainBranch.id, productId: prod.id } },
-      update: {
-        sellingPrice: mConfig.price,
-        piecePrice: mConfig.piecePrice,
-        currentStock: mStockPieces,
-        reorderLevel: mReorderPieces,
-      },
+      update: {},
       create: {
         branchId: mainBranch.id,
         productId: prod.id,
@@ -368,14 +250,9 @@ async function main() {
     const iStockPieces = iConfig.stock * piecesPerBulk;
     const iReorderPieces = iConfig.reorder * piecesPerBulk;
 
-    const bpIkeja = await prisma.branchProduct.upsert({
+    await prisma.branchProduct.upsert({
       where: { branchId_productId: { branchId: ikejaBranch.id, productId: prod.id } },
-      update: {
-        sellingPrice: iConfig.price,
-        piecePrice: iConfig.piecePrice,
-        currentStock: iStockPieces,
-        reorderLevel: iReorderPieces,
-      },
+      update: {},
       create: {
         branchId: ikejaBranch.id,
         productId: prod.id,
@@ -420,20 +297,26 @@ async function main() {
   console.log("✓ Baseline regular customers seeded");
 
   console.log("\n🚀 Database seed completed successfully!");
-  console.log("--------------------------------------------------");
-  console.log("Default Accounts (Password for all: Password123!)");
-  console.log("👑 Owner:        owner@franklucy.com");
-  console.log("👔 Manager:      manager@franklucy.com");
-  console.log("💳 Cashier:      cashier@franklucy.com");
-  console.log("📦 Stockkeeper:  stock@franklucy.com");
-  console.log("--------------------------------------------------");
+}
+
+async function main() {
+  const password = process.env.DEMO_PASSWORD;
+  const isDemoDatabase = (value) => value && /_(demo|test)$/.test(new URL(value).pathname);
+  if (process.env.NODE_ENV === "production" || process.env.ALLOW_DEMO_SEED !== "1" ||
+      !isDemoDatabase(process.env.DATABASE_URL) || !isDemoDatabase(process.env.DIRECT_URL)) {
+    throw new Error("Demo seed requires ALLOW_DEMO_SEED=1 and a disposable database ending in _demo or _test.");
+  }
+  if (!password || password.length < 14 || Buffer.byteLength(password) > 72) {
+    throw new Error("Set a DEMO_PASSWORD (14 characters minimum, 72 bytes maximum).");
+  }
+  await db.$transaction((tx) => seed(tx, password), { timeout: 60_000 });
 }
 
 main()
   .catch((e) => {
     console.error("❌ Seed failed:", e);
-    process.exit(1);
+    process.exitCode = 1;
   })
   .finally(async () => {
-    await prisma.$disconnect();
+    await db.$disconnect();
   });
