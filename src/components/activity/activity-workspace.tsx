@@ -86,12 +86,6 @@ export function ActivityWorkspace({
   const [customTo, setCustomTo] = useState(toParam);
   const [showCustomInputs, setShowCustomInputs] = useState(activeWindow === "custom");
 
-  React.useEffect(() => {
-    setCustomFrom(fromParam);
-    setCustomTo(toParam);
-    setShowCustomInputs(activeWindow === "custom");
-  }, [fromParam, toParam, activeWindow]);
-
   const handleWindowChange = (newWindow: string) => {
     if (newWindow === "custom") {
       setShowCustomInputs(true);

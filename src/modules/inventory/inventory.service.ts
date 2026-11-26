@@ -42,7 +42,7 @@ export interface InventoryContext {
  * Authoritative Goods Receipt (Stock Receiving)
  */
 export async function receiveStock(
-  input: z.infer<typeof receiveStockSchema>,
+  input: z.input<typeof receiveStockSchema>,
   context: InventoryContext
 ) {
   await requirePermission(context.userId, "inventory.receive");
@@ -119,7 +119,7 @@ export async function receiveStock(
  * Authoritative Damaged Stock Logging
  */
 export async function recordDamagedStock(
-  input: z.infer<typeof recordDamageSchema>,
+  input: z.input<typeof recordDamageSchema>,
   context: InventoryContext
 ) {
   await requirePermission(context.userId, "inventory.damage");

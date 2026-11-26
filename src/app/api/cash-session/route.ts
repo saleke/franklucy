@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { AuthorizationError, BranchAccessError, requirePermission, resolveBranchId } from "@/lib/permissions";
 import {
   openCashSession,
   getActiveCashSession,
@@ -27,14 +28,14 @@ export async function POST(request: Request) {
     if (error instanceof CashSessionDomainError) {
       return NextResponse.json(
         { error: error.message, code: error.code, details: error.details },
-        { status: 400 }
+        { status: error.code === "PERMISSION_DENIED" || error.code === "BRANCH_ACCESS_DENIED" ? 403 : 400 }
       );
     }
 
     console.error("Open cash session exception:", error);
     return NextResponse.json(
       {
-        error: error.message || "An unexpected error occurred while opening cash session.",
+        error: "An unexpected error occurred while opening cash session.",
         code: "SERVER_ERROR",
       },
       { status: 500 }
@@ -49,13 +50,17 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "Unauthorized session." }, { status: 401 });
     }
 
+    await requirePermission(user.id, "cash.session.open");
     const { searchParams } = new URL(request.url);
-    const branchId = searchParams.get("branchId") || user.activeBranchId;
+    const branchId = resolveBranchId(user, searchParams.get("branchId"));
 
     const session = await getActiveCashSession(user.employeeId, branchId);
 
     return NextResponse.json({ session });
   } catch (error: any) {
+    if (error instanceof AuthorizationError || error instanceof BranchAccessError) {
+      return NextResponse.json({ error: error.message }, { status: 403 });
+    }
     console.error("Get active cash session exception:", error);
     return NextResponse.json(
       { error: "Failed to retrieve active cash session." },

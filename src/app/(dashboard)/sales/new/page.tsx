@@ -1,6 +1,8 @@
 import React from "react";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
+import { requirePagePermission } from "@/lib/page-access";
+import { hasPermission } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { AppShell } from "@/components/layout/app-shell";
 import { POSWorkspace } from "@/components/sales/pos-workspace";
@@ -14,16 +16,14 @@ export default async function NewSalePage() {
     redirect("/login");
   }
 
-  // Verify permission
-  if (!["OWNER", "MANAGER", "CASHIER", "SALESPERSON"].includes(user.role)) {
-    redirect("/today");
-  }
+  await requirePagePermission(user, "sales.create");
 
   // Load branch products for current active branch
   const branchProducts = await db.branchProduct.findMany({
     where: {
       branchId: user.activeBranchId,
       status: "ACTIVE",
+      product: { status: "ACTIVE" },
     },
     include: {
       product: true,
@@ -54,7 +54,7 @@ export default async function NewSalePage() {
   }));
 
   // Load regular customer accounts with real-time balance
-  const customers = await db.customer.findMany({
+  const customers = (await hasPermission(user.id, "customers.view")) ? await db.customer.findMany({
     where: { status: "ACTIVE" },
     include: {
       sales: {
@@ -69,7 +69,7 @@ export default async function NewSalePage() {
       },
     },
     orderBy: { name: "asc" },
-  });
+  }) : [];
 
   const posCustomers = customers.map((c) => {
     let totalPurchases = 0;
@@ -99,6 +99,7 @@ export default async function NewSalePage() {
   return (
     <AppShell user={user}>
       <POSWorkspace
+        key={user.activeBranchId}
         branchId={user.activeBranchId}
         branchName={user.activeBranchName}
         branchCode={user.activeBranchCode}

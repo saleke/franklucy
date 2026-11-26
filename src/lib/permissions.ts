@@ -1,4 +1,6 @@
 import { db } from "@/lib/db";
+import type { Prisma } from "@prisma/client";
+import type { SessionUser } from "@/lib/auth";
 
 export type AppPermission =
   | "sales.create"
@@ -24,6 +26,7 @@ export type AppPermission =
   | "cash.handover"
   | "cash.session.open"
   | "cash.session.close"
+  | "cash.session.payout"
   | "employees.view"
   | "employees.manage"
   | "branches.manage"
@@ -52,49 +55,26 @@ export class BranchAccessError extends Error {
   }
 }
 
-/**
- * Checks if a user possesses a specific permission.
- * Re-queries user roles and permissions to ensure zero stale token vulnerabilities.
- */
 export async function hasPermission(
   userId: string,
-  permissionName: AppPermission
+  permissionName: AppPermission,
+  client: Prisma.TransactionClient = db,
 ): Promise<boolean> {
-  const user = await db.user.findUnique({
-    where: { id: userId, status: "ACTIVE" },
-    include: {
+  const user = await client.user.findFirst({
+    where: {
+      id: userId,
+      status: "ACTIVE",
+      employee: { status: "ACTIVE" },
       roles: {
-        include: {
-          role: {
-            include: {
-              permissions: {
-                include: {
-                  permission: true,
-                },
-              },
-            },
-          },
-        },
+        some: { role: { OR: [
+          { name: "OWNER" },
+          { permissions: { some: { permission: { name: permissionName } } } },
+        ] } },
       },
     },
+    select: { id: true },
   });
-
-  if (!user) return false;
-
-  // Check if user has OWNER role (grant all)
-  const isOwner = user.roles.some((r) => r.role.name === "OWNER");
-  if (isOwner) return true;
-
-  // Check explicit permission
-  for (const userRole of user.roles) {
-    for (const rp of userRole.role.permissions) {
-      if (rp.permission.name === permissionName) {
-        return true;
-      }
-    }
-  }
-
-  return false;
+  return user !== null;
 }
 
 /**
@@ -102,9 +82,10 @@ export async function hasPermission(
  */
 export async function requirePermission(
   userId: string,
-  permissionName: AppPermission
+  permissionName: AppPermission,
+  client: Prisma.TransactionClient = db,
 ): Promise<void> {
-  const allowed = await hasPermission(userId, permissionName);
+  const allowed = await hasPermission(userId, permissionName, client);
   if (!allowed) {
     throw new AuthorizationError(
       `Permission denied: Missing required permission '${permissionName}'.`
@@ -117,58 +98,52 @@ export async function requirePermission(
  */
 export async function requireBranchAccess(
   userId: string,
-  branchId: string
+  branchId: string,
+  client: Prisma.TransactionClient = db,
+  includeInactive = false,
 ): Promise<void> {
-  const user = await db.user.findUnique({
-    where: { id: userId, status: "ACTIVE" },
-    include: {
-      employee: {
-        include: {
-          branchAssignments: {
-            where: {
-              branchId,
-              endDate: null, // Active assignment
-            },
-          },
+  const branch = await client.branch.findFirst({
+    where: {
+      id: branchId,
+      status: includeInactive ? undefined : "ACTIVE",
+    },
+    select: {
+      employeeAssignments: {
+        where: {
+          endDate: null,
+          startDate: { lte: new Date() },
+          employee: { status: "ACTIVE", user: { id: userId, status: "ACTIVE" } },
         },
-      },
-      roles: {
-        include: { role: true },
+        select: { id: true },
+        take: 1,
       },
     },
   });
+  if (!branch) throw new BranchAccessError();
+  if (branch.employeeAssignments.length) return;
 
-  if (!user) {
-    throw new BranchAccessError("Active user session not found.");
-  }
-
-  // Owner has global branch visibility
-  const isOwner = user.roles.some((r) => r.role.name === "OWNER");
-  if (isOwner) return;
-
-  // Check if branch assignment exists and is active
-  const hasActiveAssignment =
-    (user.employee?.branchAssignments.length ?? 0) > 0;
-
-  if (!hasActiveAssignment) {
-    throw new BranchAccessError(
-      "Unauthorized branch access: You are not assigned to this branch."
-    );
-  }
+  const owner = await client.user.findFirst({
+    where: {
+      id: userId,
+      status: "ACTIVE",
+      employee: { status: "ACTIVE" },
+      roles: { some: { role: { name: "OWNER" } } },
+    },
+    select: { id: true },
+  });
+  if (!owner) throw new BranchAccessError();
 }
 
-/**
- * Checks if a user is authorized to operate within a specific branch.
- */
-export async function hasBranchAccess(
-  userId: string,
-  branchId: string
-): Promise<boolean> {
-  try {
-    await requireBranchAccess(userId, branchId);
-    return true;
-  } catch {
-    return false;
+/** Resolve a branch filter against the signed-in user's freshly loaded assignments. */
+export function resolveBranchId(
+  user: Pick<SessionUser, "activeBranchId" | "allowedBranches" | "isOwner">,
+  requestedBranchId?: string | null,
+  allowAll = false,
+): string {
+  if (requestedBranchId == null || requestedBranchId === "") return user.activeBranchId;
+  if ((allowAll && user.isOwner && requestedBranchId === "ALL") ||
+      user.allowedBranches.some(({ id }) => id === requestedBranchId)) {
+    return requestedBranchId;
   }
+  throw new BranchAccessError();
 }
-

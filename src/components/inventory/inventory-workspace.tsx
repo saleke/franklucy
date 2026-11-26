@@ -57,7 +57,7 @@ interface InventoryWorkspaceProps {
   items: InventoryItem[];
   isOwner?: boolean;
   branches?: { id: string; name: string; code: string }[];
-  selectedBranchId?: string;
+  selectedBranchId: string;
 }
 
 export function formatStockDisplay(
@@ -177,6 +177,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          branchId: selectedBranchId,
           supplierName: receiveSupplier,
           reference: receiveRef,
           items: [{
@@ -215,6 +216,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          branchId: selectedBranchId,
           productId: damageProductId,
           quantity: Number(damageQuantity),
           unitType: damageUnitType,
@@ -900,7 +902,7 @@ export const InventoryWorkspace: React.FC<InventoryWorkspaceProps> = ({
 
                           <div className="text-right font-mono font-bold text-sm shrink-0">
                             <span className={isAddition ? "text-status-success" : "text-status-danger"}>
-                              {isAddition ? `+${m.quantity}` : `-${m.quantity}`}
+                              {isAddition ? "+" : "−"}{Math.abs(m.quantity)}
                             </span>
                           </div>
                         </div>

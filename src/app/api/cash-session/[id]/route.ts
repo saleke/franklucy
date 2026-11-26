@@ -5,7 +5,7 @@ import { CashSessionDomainError } from "@/modules/reconciliation/cash-session.er
 
 export async function GET(
   request: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await getCurrentUser();
@@ -13,7 +13,8 @@ export async function GET(
       return NextResponse.json({ error: "Unauthorized session." }, { status: 401 });
     }
 
-    const session = await getCashSessionDetails(params.id, {
+    const { id } = await params;
+    const session = await getCashSessionDetails(id, {
       userId: user.id,
       employeeId: user.employeeId,
       activeBranchId: user.activeBranchId,
@@ -26,7 +27,7 @@ export async function GET(
       const status =
         error.code === "CASH_SESSION_NOT_FOUND"
           ? 404
-          : error.code === "UNAUTHORIZED_SESSION_ACCESS" || error.code === "PERMISSION_DENIED"
+          : ["UNAUTHORIZED_SESSION_ACCESS", "PERMISSION_DENIED", "BRANCH_ACCESS_DENIED"].includes(error.code)
           ? 403
           : 400;
 

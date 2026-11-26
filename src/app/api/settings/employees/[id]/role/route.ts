@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 export async function PUT(
   request: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await getCurrentUser();
@@ -19,8 +19,9 @@ export async function PUT(
       await requirePermission(user.id, "employees.manage");
     }
 
+    const { id } = await params;
     const employee = await db.employee.findUnique({
-      where: { id: params.id },
+      where: { id },
       include: {
         user: {
           include: {
@@ -35,7 +36,7 @@ export async function PUT(
     }
 
     const currentRole = employee.user.roles[0]?.role;
-    if (currentRole?.name === "OWNER") {
+    if (employee.user.roles.some(({ role }) => role.name === "OWNER")) {
       return NextResponse.json(
         { error: "The Business Owner role cannot be demoted or altered." },
         { status: 400 }

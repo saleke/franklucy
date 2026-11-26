@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
+import { getNormalizedWorkDate } from "@/lib/attendance";
 import { useRouter } from "next/navigation";
 import {
   Clock,
@@ -143,7 +144,7 @@ export function AttendanceWorkspace({
   // Correction Modal State
   const [correctionModalOpen, setCorrectionModalOpen] = useState(false);
   const [correctionType, setCorrectionType] = useState<"MISSED_CLOCKIN" | "TIME_CORRECTION">("TIME_CORRECTION");
-  const [targetDate, setTargetDate] = useState<string>(new Date().toISOString().split("T")[0]);
+  const [targetDate, setTargetDate] = useState(() => getNormalizedWorkDate().toISOString().slice(0, 10));
   const [requestedTime, setRequestedTime] = useState<string>("");
   const [correctionReason, setCorrectionReason] = useState<string>("");
   const [isSubmittingCorrection, setIsSubmittingCorrection] = useState(false);
@@ -298,20 +299,12 @@ export function AttendanceWorkspace({
     setErrorMessage(null);
 
     try {
-      let correctedDateTimeIso: string | undefined = undefined;
-      if (requestedTime) {
-        const [h, m] = requestedTime.split(":");
-        const [year, month, day] = targetDate.split("-").map(Number);
-        // Build ISO string in UTC representing local time
-        const combined = new Date(Date.UTC(year, month - 1, day, Number(h), Number(m), 0));
-        correctedDateTimeIso = combined.toISOString();
-      }
+      const correctedDateTimeIso = requestedTime ? `${targetDate}T${requestedTime}:00+01:00` : undefined;
 
       const res = await fetch("/api/attendance/correct", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          attendanceId: myTodayAttendance?.id || undefined,
           workDate: targetDate,
           correctedClockIn: correctedDateTimeIso,
           reason: correctionReason.trim(),
@@ -761,7 +754,7 @@ export function AttendanceWorkspace({
                       <span className="font-semibold text-text-primary">{corr.employeeName}</span>
                       <span className="text-[10px] text-text-muted">·</span>
                       <span className="text-[11px] text-text-secondary">
-                        Reason: <span className="text-text-primary font-medium">"{corr.reason}"</span>
+                        Reason: <span className="text-text-primary font-medium">&ldquo;{corr.reason}&rdquo;</span>
                       </span>
                     </div>
 
@@ -1052,7 +1045,7 @@ export function AttendanceWorkspace({
                 >
                   <div>
                     <div className="font-semibold text-text-primary">
-                      Requested adjustment: "{corr.reason}"
+                      Requested adjustment: &ldquo;{corr.reason}&rdquo;
                     </div>
                     <div className="text-[11px] text-text-muted mt-0.5">
                       Submitted: {new Date(corr.createdAt).toLocaleDateString()}
@@ -1137,7 +1130,7 @@ export function AttendanceWorkspace({
                   className="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-xs text-text-primary focus:outline-none focus:border-brand focus:ring-1 focus:ring-brand/30 font-mono transition-all"
                 />
                 <p className="text-[10px] text-text-muted mt-1">
-                  Leave blank if submitting a shift note or justification only.
+                  Enter the time in WAT. A time is required for a missed clock-in.
                 </p>
               </div>
 

@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 export async function PUT(
   request: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await getCurrentUser();
@@ -20,8 +20,9 @@ export async function PUT(
       await requirePermission(user.id, "products.manage");
     }
 
+    const { id } = await params;
     const product = await db.product.findUnique({
-      where: { id: params.id },
+      where: { id },
       include: { branchProducts: true },
     });
 
@@ -140,7 +141,7 @@ export async function PUT(
 
 export async function DELETE(
   request: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await getCurrentUser();
@@ -152,8 +153,9 @@ export async function DELETE(
       await requirePermission(user.id, "products.manage");
     }
 
+    const { id } = await params;
     const product = await db.product.findUnique({
-      where: { id: params.id },
+      where: { id },
       include: {
         _count: {
           select: {

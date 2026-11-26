@@ -1,4 +1,6 @@
 import React from "react";
+import Decimal from "decimal.js";
+import type { Prisma } from "@prisma/client";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import {
@@ -16,7 +18,11 @@ import {
   Building2,
 } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth";
+import { getBusinessDayBounds } from "@/lib/attendance";
 import { db } from "@/lib/db";
+import { hasPermission } from "@/lib/permissions";
+import { resolvePageBranchId } from "@/lib/page-access";
+import { getExpectedOpenDrawerCash } from "@/modules/reconciliation/cash-session.service";
 import { formatNaira, formatDateTime, formatTimeOnly } from "@/lib/format";
 import { AppShell } from "@/components/layout/app-shell";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
@@ -25,9 +31,9 @@ import { Badge } from "@/components/ui/badge";
 export const dynamic = "force-dynamic";
 
 interface TodayPageProps {
-  searchParams?: {
+  searchParams: Promise<{
     branchId?: string;
-  };
+  }>;
 }
 
 export default async function TodayPage({ searchParams }: TodayPageProps) {
@@ -36,60 +42,34 @@ export default async function TodayPage({ searchParams }: TodayPageProps) {
     redirect("/login");
   }
 
-  // Branch scoping: defaults strictly to user active branch for all roles including owner
-  const selectedBranchId =
-    searchParams?.branchId !== undefined
-      ? searchParams.branchId
-      : user.activeBranchId;
-  const isConsolidated = user.isOwner && selectedBranchId === "ALL";
+  const selectedBranchId = resolvePageBranchId(user, (await searchParams).branchId, true);
+  const isConsolidated = selectedBranchId === "ALL";
+  const branchId = isConsolidated ? undefined : selectedBranchId;
+  const allBranches = user.isOwner ? user.allowedBranches : [];
+  const scopedBranch = user.allowedBranches.find((branch) => branch.id === branchId);
+  const { start, end, workDate } = getBusinessDayBounds();
+  const today = { gte: start, lt: end };
 
-  // Fetch branches for owner switcher
-  const allBranches = user.isOwner
-    ? await db.branch.findMany({
-        where: { status: "ACTIVE" },
-        select: { id: true, name: true, code: true },
-        orderBy: { name: "asc" },
-      })
-    : [];
-
-  const scopedBranch = !isConsolidated
-    ? await db.branch.findUnique({
-        where: { id: selectedBranchId },
-      })
-    : null;
-
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
-
-  const todayEnd = new Date();
-  todayEnd.setHours(23, 59, 59, 999);
-
-  // 1. Fetch Today's Sales Count & Financial Totals
-  const salesWhere: any = {
-    createdAt: { gte: todayStart, lte: todayEnd },
+  const [canSeeSales, canCreateSale, canReconcile, canManageOwnDrawer, canSeeInventory, canSeeActivity] = await Promise.all([
+    hasPermission(user.id, "sales.view"),
+    hasPermission(user.id, "sales.create"),
+    hasPermission(user.id, "cash.reconcile"),
+    hasPermission(user.id, "cash.session.close"),
+    hasPermission(user.id, "inventory.view"),
+    hasPermission(user.id, "activity.view"),
+  ]);
+  const canSeeCash = canReconcile || canManageOwnDrawer;
+  const ownSalesOnly = user.role === "CASHIER" || user.role === "SALESPERSON";
+  const salesWhere: Prisma.SaleWhereInput = {
+    createdAt: today,
     status: "COMPLETED",
+    branchId,
+    cashierId: ownSalesOnly ? user.employeeId : undefined,
   };
-  if (!isConsolidated) {
-    salesWhere.branchId = selectedBranchId;
-  }
-  if (user.role === "CASHIER" || user.role === "SALESPERSON") {
-    salesWhere.cashierId = user.employeeId;
-  }
-
-  const N_RECENT_SALES = 8;
-
-  const [totalSalesCount, salesTotals, todayRecentSales] = await Promise.all([
-    db.sale.count({ where: salesWhere }),
-    db.sale.findMany({
-      where: salesWhere,
-      select: {
-        total: true,
-        payments: {
-          select: { amount: true, method: true },
-        },
-      },
-    }),
-    db.sale.findMany({
+  const drawerCashierId = canReconcile ? undefined : user.employeeId;
+  const [salesTotals, todayRecentSales, collections, expectedDrawerCash, branchProducts, recentAudits, todayAttendance] = await Promise.all([
+    canSeeSales ? db.sale.aggregate({ where: salesWhere, _sum: { total: true }, _count: { _all: true } }) : null,
+    canSeeSales ? db.sale.findMany({
       where: salesWhere,
       include: {
         items: { include: { product: true } },
@@ -98,69 +78,40 @@ export default async function TodayPage({ searchParams }: TodayPageProps) {
         cashier: true,
       },
       orderBy: { createdAt: "desc" },
-      take: N_RECENT_SALES,
-    }),
-  ]);
-
-  const totalSalesRevenue = salesTotals.reduce(
-    (acc, s) => acc + Number(s.total.toString()),
-    0
-  );
-
-  const totalCashCollected = salesTotals.reduce((acc, s) => {
-    const cash = s.payments
-      .filter((p) => p.method === "CASH")
-      .reduce((pAcc, p) => pAcc + Number(p.amount.toString()), 0);
-    return acc + cash;
-  }, 0);
-
-  const totalTransferCollected = salesTotals.reduce((acc, s) => {
-    const transfer = s.payments
-      .filter((p) => p.method === "BANK_TRANSFER")
-      .reduce((pAcc, p) => pAcc + Number(p.amount.toString()), 0);
-    return acc + transfer;
-  }, 0);
-
-  // 2. Fetch Low Stock / Inventory Alerts
-  const branchProductsWhere: any = {
-    status: "ACTIVE",
-  };
-  if (!isConsolidated) {
-    branchProductsWhere.branchId = selectedBranchId;
-  }
-
-  const branchProducts = await db.branchProduct.findMany({
-    where: branchProductsWhere,
-    include: { product: true, branch: true },
-    orderBy: { currentStock: "asc" },
-  });
-
-  const lowStockItems = branchProducts.filter(
-    (bp) => bp.currentStock <= bp.reorderLevel
-  );
-
-  // 3. Fetch Recent Activity / Audit Events
-  const auditWhere: any = {};
-  if (!isConsolidated) {
-    auditWhere.branchId = selectedBranchId;
-  }
-
-  const recentAudits = await db.auditLog.findMany({
-    where: auditWhere,
-    take: 8,
-    orderBy: { createdAt: "desc" },
-    include: { user: true, branch: true },
-  });
-
-  // 4. Fetch Attendance for Today
-  const todayAttendance = await db.attendance.findUnique({
-    where: {
-      employeeId_workDate: {
-        employeeId: user.employeeId,
-        workDate: todayStart,
+      take: 8,
+    }) : [],
+    canSeeCash ? db.payment.groupBy({
+      by: ["method", "status"],
+      where: {
+        branchId, createdAt: today, receivedBy: drawerCashierId,
+        status: { in: ["COMPLETED", "REFUNDED"] },
+        method: { in: ["CASH", "BANK_TRANSFER"] },
       },
-    },
-  });
+      _sum: { amount: true },
+    }) : [],
+    canSeeCash ? getExpectedOpenDrawerCash({ branchId, cashierId: drawerCashierId }) : null,
+    canSeeInventory ? db.branchProduct.findMany({
+      where: { branchId, status: "ACTIVE", product: { status: "ACTIVE" } },
+      include: { product: true, branch: true },
+      orderBy: { currentStock: "asc" },
+    }) : [],
+    canSeeActivity ? db.auditLog.findMany({
+      where: { branchId }, take: 8, orderBy: { createdAt: "desc" },
+      include: { user: { select: { email: true } }, branch: { select: { code: true } } },
+    }) : [],
+    db.attendance.findFirst({ where: {
+      employeeId: user.employeeId, workDate, OR: [{ source: null }, { source: { not: "MANUAL_REQUEST" } }],
+    } }),
+  ]);
+  const totalSalesCount = salesTotals?._count._all ?? 0;
+  const totalSalesRevenue = salesTotals?._sum.total?.toString() ?? "0";
+  const dailyNetCollections = (method: "CASH" | "BANK_TRANSFER") => collections
+    .filter((payment) => payment.method === method)
+    .reduce((total, payment) => {
+      const amount = payment._sum.amount?.toString() ?? "0";
+      return payment.status === "REFUNDED" ? total.minus(amount) : total.plus(amount);
+    }, new Decimal(0));
+  const lowStockItems = branchProducts.filter((product) => product.currentStock <= product.reorderLevel);
 
   return (
     <AppShell user={user}>
@@ -197,7 +148,7 @@ export default async function TodayPage({ searchParams }: TodayPageProps) {
           </div>
 
           <div className="flex items-center gap-2.5">
-            {["OWNER", "MANAGER", "CASHIER", "SALESPERSON"].includes(user.role) && (
+            {canCreateSale && (
               <Link
                 href="/sales/new"
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-subtle bg-brand hover:bg-brand-hover text-white text-xs font-semibold shadow-sm transition-all"
@@ -244,7 +195,7 @@ export default async function TodayPage({ searchParams }: TodayPageProps) {
 
         {/* Metric Summary Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <Card className="relative overflow-hidden bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-emerald-500/10 via-surface to-surface border border-emerald-500/20 hover:border-emerald-500/40 transition-all duration-300 shadow-xs rounded-card">
+          {canSeeSales && <Card className="relative overflow-hidden bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-emerald-500/10 via-surface to-surface border border-emerald-500/20 hover:border-emerald-500/40 transition-all duration-300 shadow-xs rounded-card">
             <div className="absolute -top-10 left-1/2 -translate-x-1/2 w-40 h-20 bg-emerald-500/10 rounded-full blur-2xl pointer-events-none" />
             <div className="flex items-center justify-between relative">
               <span className="text-xs font-semibold text-text-secondary uppercase tracking-wider text-[10px]">
@@ -262,13 +213,13 @@ export default async function TodayPage({ searchParams }: TodayPageProps) {
                 {totalSalesCount} completed transactions
               </p>
             </div>
-          </Card>
+          </Card>}
 
-          <Card className="relative overflow-hidden bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-blue-500/10 via-surface to-surface border border-blue-500/20 hover:border-blue-500/40 transition-all duration-300 shadow-xs rounded-card">
+          {canSeeCash && <Card className="relative overflow-hidden bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-blue-500/10 via-surface to-surface border border-blue-500/20 hover:border-blue-500/40 transition-all duration-300 shadow-xs rounded-card">
             <div className="absolute -top-10 left-1/2 -translate-x-1/2 w-40 h-20 bg-blue-500/10 rounded-full blur-2xl pointer-events-none" />
             <div className="flex items-center justify-between relative">
               <span className="text-xs font-semibold text-text-secondary uppercase tracking-wider text-[10px]">
-                Cash in Till
+                Expected Cash in Open Drawers
               </span>
               <div className="w-8 h-8 rounded-card bg-blue-500/15 border border-blue-500/30 text-blue-400 flex items-center justify-center">
                 <DollarSign className="w-4 h-4" />
@@ -276,15 +227,15 @@ export default async function TodayPage({ searchParams }: TodayPageProps) {
             </div>
             <div className="mt-3 relative">
               <div className="text-2xl font-black text-text-primary tracking-tight">
-                {formatNaira(totalCashCollected)}
+                {formatNaira(expectedDrawerCash)}
               </div>
               <p className="text-[11px] text-text-muted mt-1">
-                {formatNaira(totalTransferCollected)} via bank transfer
+                Today: {formatNaira(dailyNetCollections("CASH"))} cash · {formatNaira(dailyNetCollections("BANK_TRANSFER"))} transfer
               </p>
             </div>
-          </Card>
+          </Card>}
 
-          <Card className="relative overflow-hidden bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-amber-500/10 via-surface to-surface border border-amber-500/20 hover:border-amber-500/40 transition-all duration-300 shadow-xs rounded-card">
+          {canSeeInventory && <Card className="relative overflow-hidden bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-amber-500/10 via-surface to-surface border border-amber-500/20 hover:border-amber-500/40 transition-all duration-300 shadow-xs rounded-card">
             <div className="absolute -top-10 left-1/2 -translate-x-1/2 w-40 h-20 bg-amber-500/10 rounded-full blur-2xl pointer-events-none" />
             <div className="flex items-center justify-between relative">
               <span className="text-xs font-semibold text-text-secondary uppercase tracking-wider text-[10px]">
@@ -314,7 +265,7 @@ export default async function TodayPage({ searchParams }: TodayPageProps) {
                 {branchProducts.length} tracked product SKUs
               </p>
             </div>
-          </Card>
+          </Card>}
 
           <Card className="relative overflow-hidden bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-violet-500/10 via-surface to-surface border border-violet-500/20 hover:border-violet-500/40 transition-all duration-300 shadow-xs rounded-card">
             <div className="absolute -top-10 left-1/2 -translate-x-1/2 w-40 h-20 bg-violet-500/10 rounded-full blur-2xl pointer-events-none" />
@@ -412,7 +363,7 @@ export default async function TodayPage({ searchParams }: TodayPageProps) {
         {/* Two-Column Grid: Recent Sales + Operational Activity */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Recent Sales Column (2 spans) */}
-          <div className="lg:col-span-2 space-y-4">
+          {canSeeSales && <div className="lg:col-span-2 space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-semibold text-text-primary uppercase tracking-wider">
@@ -439,7 +390,7 @@ export default async function TodayPage({ searchParams }: TodayPageProps) {
                 <p className="text-sm font-medium text-text-secondary">
                   No sales recorded today yet.
                 </p>
-                {["OWNER", "MANAGER", "CASHIER", "SALESPERSON"].includes(user.role) && (
+                {canCreateSale && (
                   <Link
                     href="/sales/new"
                     className="mt-3 inline-flex items-center gap-1.5 text-xs text-brand font-medium hover:underline"
@@ -495,10 +446,10 @@ export default async function TodayPage({ searchParams }: TodayPageProps) {
                 ))}
               </div>
             )}
-          </div>
+          </div>}
 
           {/* Operational Activity Stream (1 span) */}
-          <div className="space-y-4">
+          {canSeeActivity && <div className="space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold text-text-primary uppercase tracking-wider">
                 Audit & Activity Trail
@@ -537,7 +488,7 @@ export default async function TodayPage({ searchParams }: TodayPageProps) {
                 ))
               )}
             </Card>
-          </div>
+          </div>}
         </div>
       </div>
     </AppShell>

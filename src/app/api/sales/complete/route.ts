@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { completeSale, SaleBusinessError } from "@/modules/sales/sale.service";
-import crypto from "crypto";
+import { IdempotencyConflictError, isRequestKey } from "@/lib/idempotency";
+import { AuthorizationError, BranchAccessError } from "@/lib/permissions";
 
 export async function POST(request: Request) {
   try {
@@ -10,10 +11,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Unauthorized session." }, { status: 401 });
     }
 
-    const idempotencyKey =
-      request.headers.get("Idempotency-Key") ||
-      request.headers.get("idempotency-key") ||
-      crypto.randomUUID();
+    const idempotencyKey = request.headers.get("Idempotency-Key");
+    if (!isRequestKey(idempotencyKey)) {
+      return NextResponse.json({ error: "A valid Idempotency-Key header is required." }, { status: 400 });
+    }
 
     const body = await request.json();
 
@@ -26,10 +27,16 @@ export async function POST(request: Request) {
 
     return NextResponse.json(result, { status: 200 });
   } catch (error: any) {
+    if (error instanceof IdempotencyConflictError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
+    }
+    if (error instanceof AuthorizationError || error instanceof BranchAccessError) {
+      return NextResponse.json({ error: error.message }, { status: 403 });
+    }
     if (error instanceof SaleBusinessError) {
       return NextResponse.json(
         { error: error.message, code: error.code, details: error.details },
-        { status: 400 }
+        { status: error.code === "BRANCH_CHANGED" ? 409 : 400 }
       );
     }
 
@@ -47,7 +54,7 @@ export async function POST(request: Request) {
     console.error("Sale completion exception:", error);
     return NextResponse.json(
       {
-        error: error.message || "An unexpected error occurred while completing the sale.",
+        error: "An unexpected error occurred while completing the sale.",
         code: "SERVER_ERROR",
       },
       { status: 500 }

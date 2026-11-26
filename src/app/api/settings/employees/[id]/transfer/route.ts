@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 export async function PUT(
   request: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await getCurrentUser();
@@ -19,8 +19,9 @@ export async function PUT(
       await requirePermission(user.id, "employees.manage");
     }
 
+    const { id } = await params;
     const employee = await db.employee.findUnique({
-      where: { id: params.id },
+      where: { id },
       include: {
         branchAssignments: {
           where: { endDate: null },
@@ -44,8 +45,8 @@ export async function PUT(
       where: { id: branchId },
     });
 
-    if (!targetBranch) {
-      return NextResponse.json({ error: "Target branch does not exist." }, { status: 404 });
+    if (!targetBranch || targetBranch.status !== "ACTIVE") {
+      return NextResponse.json({ error: "Target branch must exist and be active." }, { status: 404 });
     }
 
     const currentAssignment = employee.branchAssignments[0];

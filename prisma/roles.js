@@ -1,6 +1,6 @@
 const sales = ["sales.create", "sales.view", "customers.view", "customers.create", "customers.payment"];
-const cash = ["cash.session.open", "cash.session.close"];
-const attendance = ["attendance.clock"];
+const cash = ["cash.session.open", "cash.session.close", "cash.session.payout"];
+const attendance = ["attendance.clock", "attendance.correct"];
 const inventory = ["inventory.view", "inventory.receive", "inventory.count"];
 const transfers = ["transfers.create", "transfers.view"];
 
@@ -8,7 +8,7 @@ const builtInRoles = {
   OWNER: [], // Owners are granted all permissions by the application.
   MANAGER: [
     ...sales, ...cash, ...attendance, ...inventory, ...transfers,
-    "attendance.view", "attendance.correct", "attendance.correct.approve", "inventory.damage", "inventory.expiry",
+    "attendance.view", "attendance.correct.approve", "inventory.damage", "inventory.expiry",
     "inventory.adjust", "inventory.adjust.approve", "cash.reconcile", "cash.handover",
     "employees.view", "prices.change", "discounts.approve", "returns.create", "refunds.approve",
     "reports.view", "activity.view",

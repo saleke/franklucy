@@ -224,6 +224,7 @@ model Branch {
   invoiceSequence     BranchInvoiceSequence?
   transferSequence    BranchTransferSequence?
   cashSessions        CashSession[]
+  receivedPayments    Payment[]
   cashSessionSequence BranchCashSessionSequence?
 
   createdAt DateTime @default(now())
@@ -430,6 +431,7 @@ model SaleItem {
 model Payment {
   id           String        @id @default(cuid())
   saleId       String
+  branchId     String
   amount       Decimal       @db.Decimal(14, 2)
   cashReceived Decimal?      @db.Decimal(14, 2)
   changeGiven  Decimal?      @db.Decimal(14, 2)
@@ -440,6 +442,7 @@ model Payment {
   createdAt    DateTime      @default(now())
 
   sale Sale @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  branch Branch @relation(fields: [branchId], references: [id])
   cashSessionId String?
   cashSession   CashSession? @relation(fields: [cashSessionId], references: [id])
 
@@ -447,6 +450,7 @@ model Payment {
   @@index([cashSessionId])
   @@index([method])
   @@index([createdAt])
+  @@index([branchId, createdAt])
 }
 
 // ----------------------------------------------------
@@ -685,13 +689,14 @@ model AuditLog {
 
 model IdempotencyKey {
   id           String   @id @default(cuid())
-  key          String   @unique
+  key          String
   operation    String
   userId       String
+  requestHash  String?
   responseJson Json?
   createdAt    DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id])
 
-  @@index([userId, operation])
+  @@unique([userId, operation, key])
 }

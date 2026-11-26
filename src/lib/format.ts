@@ -1,4 +1,5 @@
 import Decimal from "decimal.js";
+import { BRANCH_TIMEZONE } from "@/lib/attendance";
 
 /**
  * Format a number, string, or Decimal into Nigerian Naira (₦) currency string.
@@ -31,6 +32,7 @@ export function formatDateTime(date: Date | string | null | undefined): string {
   if (!date) return "-";
   const d = new Date(date);
   return new Intl.DateTimeFormat("en-GB", {
+    timeZone: BRANCH_TIMEZONE,
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -43,6 +45,7 @@ export function formatDateOnly(date: Date | string | null | undefined): string {
   if (!date) return "-";
   const d = new Date(date);
   return new Intl.DateTimeFormat("en-GB", {
+    timeZone: BRANCH_TIMEZONE,
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -53,6 +56,7 @@ export function formatTimeOnly(date: Date | string | null | undefined): string {
   if (!date) return "-";
   const d = new Date(date);
   return new Intl.DateTimeFormat("en-GB", {
+    timeZone: BRANCH_TIMEZONE,
     hour: "2-digit",
     minute: "2-digit",
   }).format(d);

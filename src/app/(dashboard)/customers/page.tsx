@@ -2,6 +2,7 @@ import React from "react";
 import { redirect } from "next/navigation";
 import Decimal from "decimal.js";
 import { getCurrentUser } from "@/lib/auth";
+import { requirePagePermission } from "@/lib/page-access";
 import { db } from "@/lib/db";
 import { AppShell } from "@/components/layout/app-shell";
 import { CustomersWorkspace, CustomerData } from "@/components/customers/customers-workspace";
@@ -13,10 +14,12 @@ export default async function CustomersPage() {
   if (!user) {
     redirect("/login");
   }
+  await requirePagePermission(user, "customers.view");
 
   const rawCustomers = await db.customer.findMany({
     include: {
       sales: {
+        where: { status: "COMPLETED" },
         include: {
           payments: true,
         },
@@ -57,7 +60,7 @@ export default async function CustomersPage() {
 
   return (
     <AppShell user={user}>
-      <CustomersWorkspace initialCustomers={initialCustomers} />
+      <CustomersWorkspace key={user.activeBranchId} initialCustomers={initialCustomers} activeBranchId={user.activeBranchId} />
     </AppShell>
   );
 }

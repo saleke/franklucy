@@ -1,6 +1,7 @@
 import React from "react";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
+import { hasPermission } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { AppShell } from "@/components/layout/app-shell";
 import {
@@ -33,13 +34,17 @@ export default async function AttendancePage() {
     where: { id: user.activeBranchId },
   });
 
-  const isManagerOrOwner = user.role === "OWNER" || user.role === "MANAGER";
+  const [isManagerOrOwner, canReviewCorrections] = await Promise.all([
+    hasPermission(user.id, "attendance.view"),
+    hasPermission(user.id, "attendance.correct.approve"),
+  ]);
 
   // 1. Fetch all active employees assigned to this branch
-  const branchAssignments = await db.employeeBranchAssignment.findMany({
+  const branchAssignments = isManagerOrOwner ? await db.employeeBranchAssignment.findMany({
     where: {
       branchId: user.activeBranchId,
       endDate: null,
+      startDate: { lte: now },
       employee: { status: "ACTIVE" },
     },
     include: {
@@ -59,13 +64,15 @@ export default async function AttendancePage() {
       { employee: { lastName: "asc" } },
       { employee: { firstName: "asc" } },
     ],
-  });
+  }) : [];
 
   // 2. Fetch today's attendance records for the branch
   const rawTodayAttendance = await db.attendance.findMany({
     where: {
       branchId: user.activeBranchId,
       workDate: todayWorkDate,
+      employeeId: isManagerOrOwner ? undefined : user.employeeId,
+      OR: [{ source: null }, { source: { not: "MANUAL_REQUEST" } }],
     },
     include: {
       employee: {
@@ -150,7 +157,7 @@ export default async function AttendancePage() {
 
   // 5. Query corrections
   let rawCorrections = [];
-  if (isManagerOrOwner) {
+  if (canReviewCorrections) {
     // Managers and owners see pending corrections for the branch
     rawCorrections = await db.attendanceCorrection.findMany({
       where: {

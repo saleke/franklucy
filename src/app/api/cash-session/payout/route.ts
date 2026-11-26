@@ -25,7 +25,7 @@ export async function POST(request: Request) {
       const status =
         error.code === "CASH_SESSION_NOT_FOUND"
           ? 404
-          : error.code === "UNAUTHORIZED_SESSION_ACCESS" || error.code === "PERMISSION_DENIED"
+          : ["UNAUTHORIZED_SESSION_ACCESS", "PERMISSION_DENIED", "BRANCH_ACCESS_DENIED"].includes(error.code)
           ? 403
           : 400;
 
@@ -38,7 +38,7 @@ export async function POST(request: Request) {
     console.error("Record cash payout exception:", error);
     return NextResponse.json(
       {
-        error: error.message || "An unexpected error occurred while recording cash payout.",
+        error: "An unexpected error occurred while recording cash payout.",
         code: "SERVER_ERROR",
       },
       { status: 500 }

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { AuthorizationError, BranchAccessError, resolveBranchId } from "@/lib/permissions";
 import { recordDamagedStock } from "@/modules/inventory/inventory.service";
 
 export async function POST(request: Request) {
@@ -13,7 +14,7 @@ export async function POST(request: Request) {
     const result = await recordDamagedStock(body, {
       userId: user.id,
       employeeId: user.employeeId,
-      branchId: user.activeBranchId,
+      branchId: resolveBranchId(user, body?.branchId),
     });
 
     return NextResponse.json(result);
@@ -21,7 +22,7 @@ export async function POST(request: Request) {
     console.error("Damage log API error:", error);
     return NextResponse.json(
       { error: error.message || "Failed to record damaged stock." },
-      { status: 400 }
+      { status: error instanceof AuthorizationError || error instanceof BranchAccessError ? 403 : 400 }
     );
   }
 }

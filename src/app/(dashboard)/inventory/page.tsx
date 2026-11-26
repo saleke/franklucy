@@ -1,6 +1,7 @@
 import React from "react";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
+import { requirePagePermission, resolvePageBranchId } from "@/lib/page-access";
 import { db } from "@/lib/db";
 import { AppShell } from "@/components/layout/app-shell";
 import { InventoryWorkspace, InventoryItem } from "@/components/inventory/inventory-workspace";
@@ -8,9 +9,9 @@ import { InventoryWorkspace, InventoryItem } from "@/components/inventory/invent
 export const dynamic = "force-dynamic";
 
 interface InventoryPageProps {
-  searchParams?: {
+  searchParams: Promise<{
     branchId?: string;
-  };
+  }>;
 }
 
 export default async function InventoryPage({ searchParams }: InventoryPageProps) {
@@ -19,11 +20,8 @@ export default async function InventoryPage({ searchParams }: InventoryPageProps
     redirect("/login");
   }
 
-  // Branch scoping: strictly defaults to user active branch for all roles including owner
-  const selectedBranchId =
-    user.isOwner && searchParams?.branchId
-      ? searchParams.branchId
-      : user.activeBranchId;
+  await requirePagePermission(user, "inventory.view");
+  const selectedBranchId = resolvePageBranchId(user, (await searchParams).branchId);
 
   // Active branch details
   const activeBranch = await db.branch.findUnique({
@@ -105,6 +103,7 @@ export default async function InventoryPage({ searchParams }: InventoryPageProps
   return (
     <AppShell user={user}>
       <InventoryWorkspace
+        key={selectedBranchId}
         branchName={activeBranch?.name || user.activeBranchName}
         branchCode={activeBranch?.code || user.activeBranchCode}
         userRole={user.role}

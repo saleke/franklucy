@@ -16,7 +16,7 @@ export const createTransferSchema = z.object({
   items: z.array(createTransferItemSchema).min(1, "Must transfer at least one item"),
 });
 
-export type CreateTransferInput = z.infer<typeof createTransferSchema>;
+export type CreateTransferInput = z.input<typeof createTransferSchema>;
 
 export interface TransferContext {
   userId: string;

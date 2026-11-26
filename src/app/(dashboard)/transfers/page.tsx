@@ -1,6 +1,7 @@
 import React from "react";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
+import { requirePagePermission, resolvePageBranchId } from "@/lib/page-access";
 import { db } from "@/lib/db";
 import { AppShell } from "@/components/layout/app-shell";
 import {
@@ -13,23 +14,21 @@ import {
 export const dynamic = "force-dynamic";
 
 interface TransfersPageProps {
-  searchParams?: {
+  searchParams: Promise<{
     branchId?: string;
     window?: string;
-  };
+  }>;
 }
 
-export default async function TransfersPage({ searchParams }: TransfersPageProps) {
+export default async function TransfersPage({ searchParams: params }: TransfersPageProps) {
   const user = await getCurrentUser();
   if (!user) {
     redirect("/login");
   }
 
-  // Branch scoping: defaults strictly to active branch for all roles including owner
-  const selectedBranchId =
-    searchParams?.branchId !== undefined
-      ? searchParams.branchId
-      : user.activeBranchId;
+  await requirePagePermission(user, "transfers.view");
+  const searchParams = await params;
+  const selectedBranchId = resolvePageBranchId(user, searchParams.branchId, true);
   const isConsolidated = user.isOwner && selectedBranchId === "ALL";
 
   // Window duration filter: defaults strictly to 24 hours for delicate inventory movements
@@ -37,9 +36,10 @@ export default async function TransfersPage({ searchParams }: TransfersPageProps
   const validWindows = ["24h", "7d", "30d", "all"];
   const activeWindow = validWindows.includes(rawWindow) ? rawWindow : "24h";
 
-  // Active branch details
+  // The owner can view all transfers; new transfers still need a concrete source.
+  const sourceBranchId = isConsolidated ? user.activeBranchId : selectedBranchId;
   const activeBranch = await db.branch.findUnique({
-    where: { id: user.activeBranchId },
+    where: { id: sourceBranchId },
   });
 
   // All active branches for transfer destination selection & owner switcher
@@ -52,7 +52,7 @@ export default async function TransfersPage({ searchParams }: TransfersPageProps
   // Products available in current branch
   const branchProducts = await db.branchProduct.findMany({
     where: {
-      branchId: user.activeBranchId,
+      branchId: sourceBranchId,
       status: "ACTIVE",
     },
     include: {
@@ -142,7 +142,8 @@ export default async function TransfersPage({ searchParams }: TransfersPageProps
   return (
     <AppShell user={user}>
       <TransfersWorkspace
-        currentBranchId={user.activeBranchId}
+        key={selectedBranchId}
+        currentBranchId={sourceBranchId}
         currentBranchName={activeBranch?.name || "Active Branch"}
         currentBranchCode={activeBranch?.code || "MAIN"}
         availableProducts={availableProducts}

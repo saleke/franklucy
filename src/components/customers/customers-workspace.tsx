@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { formatNaira, formatDateTime } from "@/lib/format";
+import { useIdempotentPost } from "@/lib/use-idempotent-post";
 
 export interface CustomerData {
   id: string;
@@ -38,10 +39,12 @@ export interface CustomerData {
 
 interface CustomersWorkspaceProps {
   initialCustomers: CustomerData[];
+  activeBranchId: string;
 }
 
-export function CustomersWorkspace({ initialCustomers }: CustomersWorkspaceProps) {
+export function CustomersWorkspace({ initialCustomers, activeBranchId }: CustomersWorkspaceProps) {
   const router = useRouter();
+  const postPayment = useIdempotentPost();
   const [customers, setCustomers] = useState<CustomerData[]>(initialCustomers);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterBalance, setFilterBalance] = useState<"ALL" | "WITH_DEBT" | "CLEAN">("ALL");
@@ -83,7 +86,7 @@ export function CustomersWorkspace({ initialCustomers }: CustomersWorkspaceProps
     if (!repaymentCustomer) return;
 
     const amt = Number(repaymentAmount);
-    if (isNaN(amt) || amt <= 0) {
+    if (!Number.isFinite(amt) || amt <= 0) {
       setRepaymentError("Please enter a valid repayment amount.");
       return;
     }
@@ -101,18 +104,15 @@ export function CustomersWorkspace({ initialCustomers }: CustomersWorkspaceProps
     setRepaymentError(null);
 
     try {
-      const res = await fetch(`/api/customers/${repaymentCustomer.id}/payments`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          amount: amt,
-          method: repaymentMethod,
-          notes: repaymentNotes.trim() || undefined,
-        }),
+      const result = await postPayment(`/api/customers/${repaymentCustomer.id}/payments`, {
+        branchId: activeBranchId,
+        amount: repaymentAmount.trim(),
+        method: repaymentMethod,
+        notes: repaymentNotes.trim() || undefined,
       });
-
-      const data = await res.json();
-      if (!res.ok) {
+      if (!result) return;
+      const { response, data } = result;
+      if (!response.ok) {
         throw new Error(data.error || "Failed to record debt repayment.");
       }
 
@@ -122,8 +122,8 @@ export function CustomersWorkspace({ initialCustomers }: CustomersWorkspaceProps
           c.id === repaymentCustomer.id
             ? {
                 ...c,
-                totalPaid: c.totalPaid + amt,
-                outstandingBalance: Math.max(0, c.outstandingBalance - amt),
+                totalPaid: data.customer.totalPaid,
+                outstandingBalance: data.customer.newOutstanding,
               }
             : c
         )
@@ -134,8 +134,8 @@ export function CustomersWorkspace({ initialCustomers }: CustomersWorkspaceProps
           prev
             ? {
                 ...prev,
-                totalPaid: prev.totalPaid + amt,
-                outstandingBalance: Math.max(0, prev.outstandingBalance - amt),
+                totalPaid: data.customer.totalPaid,
+                outstandingBalance: data.customer.newOutstanding,
               }
             : null
         );
@@ -201,6 +201,14 @@ export function CustomersWorkspace({ initialCustomers }: CustomersWorkspaceProps
       if (!res.ok) {
         throw new Error(data.error || "Failed to create customer.");
       }
+      setCustomers((previous) => [...previous, {
+        ...data,
+        creditLimit: Number(data.creditLimit),
+        totalPurchases: 0,
+        totalPaid: 0,
+        outstandingBalance: 0,
+        invoicesCount: 0,
+      }].sort((a, b) => a.name.localeCompare(b.name)));
 
       setIsModalOpen(false);
       setName("");

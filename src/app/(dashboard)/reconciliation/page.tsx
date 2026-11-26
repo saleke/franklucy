@@ -1,7 +1,9 @@
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
+import { resolvePageBranchId } from "@/lib/page-access";
 import { db } from "@/lib/db";
+import { z } from "zod";
 import { listCashSessions } from "@/modules/reconciliation/cash-session.service";
 import { ReconciliationWorkspace } from "@/components/reconciliation/reconciliation-workspace";
 import { AppShell } from "@/components/layout/app-shell";
@@ -12,14 +14,14 @@ export const metadata = {
 };
 
 export default async function ReconciliationPage({
-  searchParams,
+  searchParams: params,
 }: {
-  searchParams: {
+  searchParams: Promise<{
     branchId?: string;
     date?: string;
     status?: "ALL" | "OPEN" | "CLOSED";
     window?: string;
-  };
+  }>;
 }) {
   const user = await getCurrentUser();
   if (!user) {
@@ -55,17 +57,20 @@ export default async function ReconciliationPage({
       })
     : user.allowedBranches;
 
-  const branchId = searchParams.branchId || user.activeBranchId;
-  const rawWindow = searchParams.window || (searchParams.date ? undefined : "24h");
+  const searchParams = await params;
+  const branchId = resolvePageBranchId(user, searchParams.branchId, true);
+  const date = z.iso.date().safeParse(searchParams.date).data;
+  const status = z.enum(["ALL", "OPEN", "CLOSED"]).safeParse(searchParams.status).data;
+  const rawWindow = searchParams.window || (date ? undefined : "24h");
   const validWindows = ["24h", "7d", "30d", "all"];
-  const activeWindow = rawWindow && validWindows.includes(rawWindow) ? rawWindow : (searchParams.date ? undefined : "24h");
+  const activeWindow = rawWindow && validWindows.includes(rawWindow) ? rawWindow : (date ? undefined : "24h");
 
   // Fetch initial reconciliation list and KPIs
   const initialData = await listCashSessions(
     {
       branchId,
-      status: searchParams.status || "ALL",
-      date: searchParams.date,
+      status: status || "ALL",
+      date,
       window: activeWindow,
     },
     {

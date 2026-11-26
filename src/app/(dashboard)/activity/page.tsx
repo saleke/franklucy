@@ -1,6 +1,7 @@
 import React from "react";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
+import { requirePagePermission, resolvePageBranchId } from "@/lib/page-access";
 import { db } from "@/lib/db";
 import { AppShell } from "@/components/layout/app-shell";
 import {
@@ -12,19 +13,21 @@ import {
 export const dynamic = "force-dynamic";
 
 interface ActivityPageProps {
-  searchParams?: {
+  searchParams: Promise<{
     window?: string;
     from?: string;
     to?: string;
     branchId?: string;
-  };
+  }>;
 }
 
-export default async function ActivityPage({ searchParams }: ActivityPageProps) {
+export default async function ActivityPage({ searchParams: params }: ActivityPageProps) {
   const user = await getCurrentUser();
   if (!user) {
     redirect("/login");
   }
+  await requirePagePermission(user, "activity.view");
+  const searchParams = await params;
 
   // Duration window resolution (defaults strictly to last 24 hours)
   const rawWindow = searchParams?.window || "24h";
@@ -33,10 +36,7 @@ export default async function ActivityPage({ searchParams }: ActivityPageProps) 
 
   const fromParam = searchParams?.from || "";
   const toParam = searchParams?.to || "";
-  const selectedBranchId =
-    searchParams?.branchId !== undefined
-      ? searchParams.branchId
-      : user.activeBranchId;
+  const selectedBranchId = resolvePageBranchId(user, searchParams.branchId, true);
 
   const now = new Date();
   let startDate: Date | undefined;
@@ -72,13 +72,7 @@ export default async function ActivityPage({ searchParams }: ActivityPageProps) 
   const whereClause: any = {};
 
   // Branch scoping (defaults to active branch for all roles including owner unless ALL is explicitly requested)
-  if (!user.isOwner) {
-    whereClause.branchId = user.activeBranchId;
-  } else if (selectedBranchId === "ALL") {
-    // Owner explicitly requested consolidated historical view across all branches
-  } else {
-    whereClause.branchId = selectedBranchId || user.activeBranchId;
-  }
+  if (selectedBranchId !== "ALL") whereClause.branchId = selectedBranchId;
 
   // Date boundary scoping
   if (startDate && endDate) {
@@ -170,6 +164,7 @@ export default async function ActivityPage({ searchParams }: ActivityPageProps) 
   return (
     <AppShell user={user}>
       <ActivityWorkspace
+        key={JSON.stringify([selectedBranchId, activeWindow, fromParam, toParam])}
         initialLogs={initialLogs}
         activeWindow={activeWindow}
         fromParam={fromParam}

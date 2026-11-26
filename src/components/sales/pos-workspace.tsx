@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useMemo, useRef, useEffect } from "react";
+import React, { useState, useMemo, useRef, useEffect, useEffectEvent } from "react";
+import { useIdempotentPost } from "@/lib/use-idempotent-post";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -123,10 +124,9 @@ export const POSWorkspace: React.FC<POSWorkspaceProps> = ({
   const router = useRouter();
 
   // State
-  const [products] = useState<POSProduct[]>(initialProducts);
-  const [cashSession, setCashSession] = useState<CashSessionInfo | null>(
-    initialCashSession
-  );
+  const products = initialProducts;
+  const postCheckout = useIdempotentPost();
+  const cashSession = initialCashSession;
   const [openSessionModalOpen, setOpenSessionModalOpen] = useState(false);
   const [openingCashInput, setOpeningCashInput] = useState("0");
   const [isOpeningSession, setIsOpeningSession] = useState(false);
@@ -184,7 +184,6 @@ export const POSWorkspace: React.FC<POSWorkspaceProps> = ({
         throw new Error(data.error || "Failed to close cash drawer session.");
       }
 
-      setCashSession(null);
       setCloseSessionModalOpen(false);
       setSessionSummary(null);
       router.refresh();
@@ -259,7 +258,6 @@ export const POSWorkspace: React.FC<POSWorkspaceProps> = ({
         throw new Error(data.error || "Failed to open cash drawer session.");
       }
 
-      setCashSession(data.session);
       setOpenSessionModalOpen(false);
       setOpeningCashInput("0");
       router.refresh();
@@ -683,7 +681,7 @@ export const POSWorkspace: React.FC<POSWorkspaceProps> = ({
 
   // Submit Sale Transaction
   const handleCompleteSale = async () => {
-    if (cart.length === 0) return;
+    if (cart.length === 0 || completedSale || isSubmitting) return;
     setErrorMsg(null);
 
     // Validation for partial or credit mode
@@ -728,18 +726,17 @@ export const POSWorkspace: React.FC<POSWorkspaceProps> = ({
     setIsSubmitting(true);
 
     try {
-      const idempotencyKey = crypto.randomUUID();
-
       let paymentAmountToSend = "0";
       if (settlementMode === "FULL") {
-        paymentAmountToSend = (paymentMethod === "CASH" ? Number(cashReceived || grandTotal) : grandTotal).toString();
+        paymentAmountToSend = (paymentMethod === "CASH" ? Number(cashReceived || grandTotal) : grandTotal).toFixed(2);
       } else if (settlementMode === "PARTIAL") {
-        paymentAmountToSend = depositPaidNumber.toString();
+        paymentAmountToSend = depositPaidNumber.toFixed(2);
       } else {
         paymentAmountToSend = "0";
       }
 
       const payload = {
+        branchId,
         customerId: selectedCustomerId || null,
         items: cart.map((i) => ({
           productId: i.productId,
@@ -756,20 +753,14 @@ export const POSWorkspace: React.FC<POSWorkspaceProps> = ({
         },
       };
 
-      const res = await fetch("/api/sales/complete", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": idempotencyKey,
-        },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await res.json();
+      const result = await postCheckout("/api/sales/complete", payload);
+      if (!result) return;
+      const { response: res, data } = result;
 
       if (!res.ok) {
         if (data.code === "CASH_SESSION_REQUIRED") {
           setOpenSessionModalOpen(true);
+          router.refresh();
         }
         setErrorMsg(data.error || "Failed to complete sale transaction.");
         setIsSubmitting(false);
@@ -777,8 +768,8 @@ export const POSWorkspace: React.FC<POSWorkspaceProps> = ({
       }
 
       setCompletedSale(data);
-    } catch {
-      setErrorMsg("Network error occurred while submitting transaction.");
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : "Failed to confirm the sale.");
     } finally {
       setIsSubmitting(false);
     }
@@ -829,8 +820,7 @@ export const POSWorkspace: React.FC<POSWorkspaceProps> = ({
   };
 
   // Keyboard Ergonomics
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
+  const handleShortcut = useEffectEvent((e: KeyboardEvent) => {
       const targetEl = e.target as HTMLElement | null;
       const tag = targetEl?.tagName?.toLowerCase();
       const isInputActive = tag === "input" || tag === "textarea" || tag === "select";
@@ -866,24 +856,15 @@ export const POSWorkspace: React.FC<POSWorkspaceProps> = ({
         else if (closeSessionModalOpen) setCloseSessionModalOpen(false);
         else if (payoutModalOpen) setPayoutModalOpen(false);
         else if (quickCustomerModalOpen) setQuickCustomerModalOpen(false);
-        else if (completedSale) setCompletedSale(null);
+        else if (completedSale) startNewSale();
         else if (searchQuery) setSearchQuery("");
       }
-    };
-
+  });
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => handleShortcut(event);
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [
-    cart.length,
-    isSubmitting,
-    unitModalProduct,
-    openSessionModalOpen,
-    closeSessionModalOpen,
-    payoutModalOpen,
-    quickCustomerModalOpen,
-    completedSale,
-    searchQuery,
-  ]);
+  }, []);
 
   return (
     <div className="space-y-4">
@@ -1959,7 +1940,7 @@ export const POSWorkspace: React.FC<POSWorkspaceProps> = ({
                       { id: "LOGISTICS", label: "Dispatch / Delivery" },
                       { id: "SUPPLIES", label: "Store Supplies" },
                       { id: "CASH_DROP", label: "Safe Drop (Excess Cash)" },
-                      { id: "OWNER_WITHDRAWAL", label: "Owner Withdrawal" },
+                      ...(userRole === "OWNER" ? [{ id: "OWNER_WITHDRAWAL", label: "Owner Withdrawal" }] : []),
                       { id: "OTHER", label: "Other Store Expense" },
                     ].map((cat) => (
                       <button

@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 export async function PUT(
   request: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const user = await getCurrentUser();
@@ -19,8 +19,9 @@ export async function PUT(
       await requirePermission(user.id, "branches.manage");
     }
 
+    const { id } = await params;
     const branch = await db.branch.findUnique({
-      where: { id: params.id },
+      where: { id },
     });
 
     if (!branch) {
@@ -29,8 +30,17 @@ export async function PUT(
 
     const body = await request.json();
     const { name, address, phone, status, openingTime, closingTime, gracePeriodMinutes } = body;
+    if (status !== undefined && status !== "ACTIVE" && status !== "INACTIVE") {
+      return NextResponse.json({ error: "Invalid branch status." }, { status: 400 });
+    }
 
     const updated = await db.$transaction(async (tx) => {
+      if (status === "INACTIVE") {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(91354014)::text`;
+        await tx.$queryRaw`SELECT "id" FROM "Branch" WHERE "id" = ${id} FOR UPDATE`;
+        if (await tx.cashSession.count({ where: { branchId: id, status: "OPEN" } })) return null;
+        if (!(await tx.branch.count({ where: { status: "ACTIVE", id: { not: id } } }))) return null;
+      }
       const updatedBranch = await tx.branch.update({
         where: { id: branch.id },
         data: {
@@ -40,7 +50,7 @@ export async function PUT(
           status: status ? status : branch.status,
           openingTime: openingTime !== undefined ? openingTime?.trim() || "08:00" : branch.openingTime,
           closingTime: closingTime !== undefined ? closingTime?.trim() || "17:00" : branch.closingTime,
-          gracePeriodMinutes: gracePeriodMinutes !== undefined ? Number(gracePeriodMinutes) || 15 : branch.gracePeriodMinutes,
+          gracePeriodMinutes: gracePeriodMinutes !== undefined ? Number(gracePeriodMinutes) : branch.gracePeriodMinutes,
         },
       });
 
@@ -76,6 +86,9 @@ export async function PUT(
       return updatedBranch;
     });
 
+    if (!updated) {
+      return NextResponse.json({ error: "Close the branch's drawers and leave at least one active branch before deactivating it." }, { status: 409 });
+    }
     return NextResponse.json({ branch: updated });
   } catch (error: any) {
     console.error("Update branch error:", error);

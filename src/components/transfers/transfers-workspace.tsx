@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeftRight,
@@ -123,8 +123,8 @@ export function TransfersWorkspace({
   selectedBranchId,
 }: TransfersWorkspaceProps) {
   const router = useRouter();
-  const [transfers, setTransfers] = useState<TransferRecord[]>(initialTransfers);
-  const [productsList, setProductsList] = useState<AvailableProduct[]>(availableProducts);
+  const transfers = initialTransfers;
+  const productsList = availableProducts;
   const [searchQuery, setSearchQuery] = useState("");
   const [directionFilter, setDirectionFilter] = useState<"ALL" | "OUTGOING" | "INCOMING">("ALL");
 
@@ -147,15 +147,6 @@ export function TransfersWorkspace({
     }
     router.push(`/transfers?${params.toString()}`);
   };
-
-  // Keep state synchronized when server props change (solves the ghost transfer bug)
-  useEffect(() => {
-    setTransfers(initialTransfers);
-  }, [initialTransfers]);
-
-  useEffect(() => {
-    setProductsList(availableProducts);
-  }, [availableProducts]);
 
   // New Transfer Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -304,6 +295,7 @@ export function TransfersWorkspace({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          sourceBranchId: currentBranchId,
           destinationBranchId,
           reason: reason.trim() || undefined,
           notes: notes.trim() || undefined,
@@ -318,25 +310,6 @@ export function TransfersWorkspace({
       }
 
       setSuccessDetails({ referenceNumber: data.referenceNumber });
-
-      // Immediate local state update: prepend newly created transfer to table
-      if (data.transfer) {
-        setTransfers((prev) => [data.transfer, ...prev.filter((t) => t.id !== data.transfer.id)]);
-      }
-
-      // Decrement transferred stock from local productsList
-      setProductsList((prev) =>
-        prev.map((p) => {
-          const item = transferItems.find((i) => i.productId === p.id);
-          if (!item) return p;
-          const mult = p.piecesPerBulk || 1;
-          const piecesMoved = item.bulkQuantity * mult + item.pieceQuantity;
-          return {
-            ...p,
-            currentStock: Math.max(0, p.currentStock - piecesMoved),
-          };
-        })
-      );
 
       router.refresh();
     } catch (err: any) {

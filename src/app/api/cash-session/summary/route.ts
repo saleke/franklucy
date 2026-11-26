@@ -32,7 +32,7 @@ export async function GET(request: Request) {
       const status =
         error.code === "CASH_SESSION_NOT_FOUND"
           ? 404
-          : error.code === "UNAUTHORIZED_SESSION_ACCESS" || error.code === "PERMISSION_DENIED"
+          : ["UNAUTHORIZED_SESSION_ACCESS", "PERMISSION_DENIED", "BRANCH_ACCESS_DENIED"].includes(error.code)
           ? 403
           : 400;
 

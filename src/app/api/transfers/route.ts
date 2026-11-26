@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { AuthorizationError, BranchAccessError, requirePermission, resolveBranchId } from "@/lib/permissions";
 import { createStockTransfer, TransferBusinessError } from "@/modules/transfers/transfer.service";
 
 export async function POST(request: Request) {
@@ -15,7 +16,7 @@ export async function POST(request: Request) {
     const result = await createStockTransfer(body, {
       userId: user.id,
       employeeId: user.employeeId,
-      branchId: body.sourceBranchId || user.activeBranchId,
+      branchId: resolveBranchId(user, body?.sourceBranchId),
     });
 
     return NextResponse.json(result, { status: 201 });
@@ -60,11 +61,12 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "Unauthorized session." }, { status: 401 });
     }
 
+    await requirePermission(user.id, "transfers.view");
     const { searchParams } = new URL(request.url);
-    const branchFilter = searchParams.get("branchId") || user.activeBranchId;
+    const branchFilter = resolveBranchId(user, searchParams.get("branchId"), true);
 
     const transfers = await db.stockTransfer.findMany({
-      where: user.isOwner
+      where: branchFilter === "ALL"
         ? undefined
         : {
             OR: [
@@ -75,7 +77,7 @@ export async function GET(request: Request) {
       include: {
         sourceBranch: true,
         destinationBranch: true,
-        employee: true,
+        employee: { select: { id: true, firstName: true, lastName: true } },
         items: {
           include: {
             product: true,
@@ -88,6 +90,9 @@ export async function GET(request: Request) {
 
     return NextResponse.json({ transfers });
   } catch (error: any) {
+    if (error instanceof AuthorizationError || error instanceof BranchAccessError) {
+      return NextResponse.json({ error: error.message }, { status: 403 });
+    }
     console.error("Transfers list exception:", error);
     return NextResponse.json(
       { error: "Failed to retrieve transfers." },

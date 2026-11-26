@@ -2,8 +2,12 @@ import { z } from "zod";
 import Decimal from "decimal.js";
 import { db } from "@/lib/db";
 import { requirePermission, requireBranchAccess } from "@/lib/permissions";
+import { claimRequest } from "@/lib/idempotency";
+import { isMoneyAmount } from "@/lib/money";
+import { lockCustomer, lockOpenCashSession } from "@/lib/transaction-locks";
 
 export const completeSaleSchema = z.object({
+  branchId: z.string().min(1).optional(),
   customerId: z.string().nullable().optional(),
   items: z
     .array(
@@ -16,7 +20,7 @@ export const completeSaleSchema = z.object({
     .min(1, "Sale must contain at least one item"),
   payment: z.object({
     method: z.enum(["CASH", "BANK_TRANSFER", "OTHER"]),
-    amount: z.string().min(1, "Payment amount is required"),
+    amount: z.string().trim().refine(isMoneyAmount, "Enter a valid payment amount with at most two decimal places."),
     reference: z.string().optional(),
     settlementType: z.enum(["FULL", "PARTIAL", "CREDIT"]).optional(),
     dueDate: z.string().optional(),
@@ -24,7 +28,7 @@ export const completeSaleSchema = z.object({
   }),
 });
 
-export type CompleteSaleInput = z.infer<typeof completeSaleSchema>;
+export type CompleteSaleInput = z.input<typeof completeSaleSchema>;
 
 export interface SaleContext {
   userId: string;
@@ -72,37 +76,32 @@ export async function completeSale(
 
   // 2. Validate input schema
   const parsed = completeSaleSchema.parse(input);
+  if (parsed.branchId && parsed.branchId !== context.branchId) {
+    throw new SaleBusinessError("Your active branch changed. Return to the checkout's branch before submitting.", "BRANCH_CHANGED");
+  }
+  if (parsed.customerId) await requirePermission(context.userId, "customers.view");
+  const paymentAmount = new Decimal(parsed.payment.amount);
 
   // 3. Normalization: aggregate unique product IDs
   const uniqueProductIds = Array.from(new Set(parsed.items.map((i) => i.productId)));
 
   // 4. Atomic Transaction
   return await db.$transaction(async (tx) => {
-    // 4.1 Idempotency deduplication check
-    const existingIdempotency = await tx.idempotencyKey.findUnique({
-      where: { key: context.idempotencyKey },
-    });
+    const claim = await claimRequest<CompleteSaleResult>(tx, {
+      userId: context.userId, operation: "COMPLETE_SALE", key: context.idempotencyKey,
+    }, { ...parsed, branchId: context.branchId, payment: { ...parsed.payment, amount: paymentAmount.toString() } },
+    async (legacy) => typeof legacy.saleId === "string" && !!(await tx.sale.findFirst({
+      where: { id: legacy.saleId, cashierId: context.employeeId, branchId: context.branchId },
+      select: { id: true },
+    })));
+    if (claim.response) return claim.response;
 
-    if (existingIdempotency?.responseJson) {
-      return existingIdempotency.responseJson as unknown as CompleteSaleResult;
-    }
-
-    // 4.1.5 Authoritative cash session resolution
-    const activeCashSession = await tx.cashSession.findFirst({
-      where: {
-        cashierId: context.employeeId,
-        branchId: context.branchId,
-        status: "OPEN",
-      },
-    });
-
-    const paymentAmount = new Decimal(parsed.payment.amount || "0");
-    if (paymentAmount.lessThan(0)) {
-      throw new SaleBusinessError("Payment amount cannot be negative.", "INVALID_PAYMENT_AMOUNT");
-    }
+    const activeCashSessionId = paymentAmount.gt(0)
+      ? await lockOpenCashSession(tx, context.employeeId, context.branchId)
+      : null;
 
     // Cash drawer session is strictly required if physical cash (> 0) is being tendered
-    if (!activeCashSession && parsed.payment.method === "CASH" && paymentAmount.greaterThan(0)) {
+    if (!activeCashSessionId && parsed.payment.method === "CASH" && paymentAmount.greaterThan(0)) {
       const userWithRoles = await tx.user.findUnique({
         where: { id: context.userId },
         include: { roles: { include: { role: true } } },
@@ -122,6 +121,7 @@ export async function completeSale(
         branchId: context.branchId,
         productId: { in: uniqueProductIds },
         status: "ACTIVE",
+        product: { status: "ACTIVE" },
       },
       include: {
         product: true,
@@ -230,6 +230,9 @@ export async function completeSale(
 
     const discountTotal = new Decimal(0);
     const grandTotal = subtotal.sub(discountTotal);
+    if (parsed.payment.settlementType === "FULL" && paymentAmount.lt(grandTotal)) {
+      throw new SaleBusinessError("The payment no longer covers the sale total. Check current prices and try again.", "PAYMENT_BELOW_TOTAL");
+    }
 
     // 4.5 Validate payment & determine settlement
     let actualPaidToday = new Decimal(0);
@@ -253,6 +256,8 @@ export async function completeSale(
         );
       }
 
+      // Credit issuance and repayments both lock the drawer first, then the customer.
+      await lockCustomer(tx, parsed.customerId);
       const customer = await tx.customer.findUnique({
         where: { id: parsed.customerId },
         include: {
@@ -312,6 +317,11 @@ export async function completeSale(
       }
     }
 
+    if (parsed.customerId && paymentStatus === "COMPLETED") {
+      const customer = await tx.customer.findUnique({ where: { id: parsed.customerId, status: "ACTIVE" }, select: { id: true } });
+      if (!customer) throw new SaleBusinessError("Selected customer account was not found or is inactive.", "CUSTOMER_NOT_FOUND");
+    }
+
     // 4.6 Concurrency-safe invoice sequence generation
     const branch = await tx.branch.findUniqueOrThrow({
       where: { id: context.branchId },
@@ -362,7 +372,8 @@ export async function completeSale(
                 status: "COMPLETED",
                 reference: parsed.payment.reference || (unpaidBalance.greaterThan(0) ? `Partial deposit (₦${unpaidBalance.toString()} balance)` : null),
                 receivedBy: context.employeeId,
-                cashSessionId: activeCashSession ? activeCashSession.id : null,
+                branchId: context.branchId,
+                cashSessionId: activeCashSessionId,
               },
             }
           : undefined,
@@ -396,6 +407,8 @@ export async function completeSale(
           branchId: context.branchId,
           productId,
           currentStock: { gte: piecesToDeduct },
+          status: "ACTIVE",
+          product: { status: "ACTIVE" },
         },
         data: {
           currentStock: { decrement: piecesToDeduct },
@@ -438,21 +451,12 @@ export async function completeSale(
       amountPaid: actualPaidToday.toString(),
       unpaidBalance: unpaidBalance.toString(),
       paymentStatus,
-      changeDue: changeDue ? changeDue.toString() : undefined,
+      ...(changeDue && { changeDue: changeDue.toString() }),
     };
 
     // 4.10 Store Idempotency key
-    await tx.idempotencyKey.upsert({
-      where: { key: context.idempotencyKey },
-      update: { responseJson: result as any },
-      create: {
-        key: context.idempotencyKey,
-        operation: "COMPLETE_SALE",
-        userId: context.userId,
-        responseJson: result as any,
-      },
-    });
+    await tx.idempotencyKey.update({ where: { id: claim.id }, data: { responseJson: { ...result } } });
 
     return result;
-  });
+  }, { isolationLevel: "ReadCommitted" });
 }

@@ -20,6 +20,7 @@ import {
   Clock,
 } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth";
+import { requirePagePermission, resolvePageBranchId } from "@/lib/page-access";
 import { db } from "@/lib/db";
 import { formatNaira, formatDateTime } from "@/lib/format";
 import { AppShell } from "@/components/layout/app-shell";
@@ -29,20 +30,22 @@ import { Badge } from "@/components/ui/badge";
 export const dynamic = "force-dynamic";
 
 interface SalesRegisterPageProps {
-  searchParams?: {
+  searchParams: Promise<{
     q?: string;
     status?: string;
     window?: string;
     branchId?: string;
     page?: string;
-  };
+  }>;
 }
 
-export default async function SalesRegisterPage({ searchParams }: SalesRegisterPageProps) {
+export default async function SalesRegisterPage({ searchParams: params }: SalesRegisterPageProps) {
   const user = await getCurrentUser();
   if (!user) {
     redirect("/login");
   }
+  await requirePagePermission(user, "sales.view");
+  const searchParams = await params;
 
   const query = searchParams?.q?.trim();
   const statusFilter = searchParams?.status;
@@ -53,10 +56,7 @@ export default async function SalesRegisterPage({ searchParams }: SalesRegisterP
   const activeWindow = validWindows.includes(rawWindow) ? rawWindow : "24h";
 
   // Branch filtering defaults strictly to active branch
-  const selectedBranchId =
-    searchParams?.branchId !== undefined
-      ? searchParams.branchId
-      : user.activeBranchId;
+  const selectedBranchId = resolvePageBranchId(user, searchParams.branchId, true);
 
   const currentPage = Math.max(1, parseInt(searchParams?.page || "1", 10) || 1);
   const pageSize = 20;
@@ -81,13 +81,7 @@ export default async function SalesRegisterPage({ searchParams }: SalesRegisterP
   const where: any = {};
 
   // Branch scoping (defaults strictly to user active branch)
-  if (!user.isOwner) {
-    where.branchId = user.activeBranchId;
-  } else if (selectedBranchId === "ALL") {
-    // Consolidated across all branches
-  } else {
-    where.branchId = selectedBranchId || user.activeBranchId;
-  }
+  if (selectedBranchId !== "ALL") where.branchId = selectedBranchId;
 
   if (user.role === "CASHIER" || user.role === "SALESPERSON") {
     where.cashierId = user.employeeId;

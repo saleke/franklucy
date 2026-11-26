@@ -1,6 +1,7 @@
 import React from "react";
 import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
+import { requirePagePermission } from "@/lib/page-access";
 import { db } from "@/lib/db";
 import { getBranchInvoiceConfig } from "@/lib/business-config";
 import {
@@ -14,15 +15,22 @@ export const dynamic = "force-dynamic";
 export default async function SaleInvoicePage({
   params,
 }: {
-  params: { id: string };
+  params: Promise<{ id: string }>;
 }) {
   const user = await getCurrentUser();
   if (!user) {
     redirect("/login");
   }
 
-  const sale = await db.sale.findUnique({
-    where: { id: params.id },
+  await requirePagePermission(user, "sales.view");
+  const { id } = await params;
+  const ownSalesOnly = user.role === "CASHIER" || user.role === "SALESPERSON";
+  const sale = await db.sale.findFirst({
+    where: {
+      id,
+      branchId: user.isOwner ? undefined : { in: user.allowedBranches.map((branch) => branch.id) },
+      cashierId: ownSalesOnly ? user.employeeId : undefined,
+    },
     include: {
       branch: true,
       cashier: true,
@@ -47,11 +55,6 @@ export default async function SaleInvoicePage({
 
   if (!sale) {
     notFound();
-  }
-
-  // Branch access check for non-owners
-  if (!user.isOwner && sale.branchId !== user.activeBranchId) {
-    redirect("/sales");
   }
 
   // Calculate customer's overall outstanding balance

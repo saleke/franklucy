@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -39,6 +39,11 @@ export const AppShell: React.FC<AppShellProps> = ({ user, children }) => {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [isSwitchingBranch, setIsSwitchingBranch] = useState(false);
   const [navigatingHref, setNavigatingHref] = useState<string | null>(null);
+  const [previousPathname, setPreviousPathname] = useState(pathname);
+  if (pathname !== previousPathname) {
+    setPreviousPathname(pathname);
+    setNavigatingHref(null);
+  }
 
   // Categorized navigation structure with role-based filtering
   const navSections = [
@@ -146,30 +151,6 @@ export const AppShell: React.FC<AppShellProps> = ({ user, children }) => {
     router.push("/login");
     router.refresh();
   };
-
-  // Reset navigating indicator when pathname settles
-  useEffect(() => {
-    setNavigatingHref(null);
-  }, [pathname]);
-
-  // Pre-warm all accessible console routes in the background
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      allNavItems.forEach((item) => {
-        try {
-          router.prefetch(item.href);
-        } catch {
-          // ignore prefetch errors
-        }
-      });
-      try {
-        router.prefetch("/sales/new");
-      } catch {
-        // ignore prefetch errors
-      }
-    }, 150);
-    return () => clearTimeout(timer);
-  }, [allNavItems, router]);
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">

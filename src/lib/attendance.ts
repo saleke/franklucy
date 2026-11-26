@@ -1,6 +1,3 @@
-import { db } from "@/lib/db";
-import { AppPermission, requirePermission } from "@/lib/permissions";
-
 /**
  * Operating Timezone: Nigeria (WAT / Africa/Lagos = UTC+1)
  */
@@ -31,7 +28,7 @@ export function getBusinessDateParts(date: Date = new Date()) {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
-    hour12: false,
+    hourCycle: "h23",
   });
 
   const parts = formatter.formatToParts(date);
@@ -57,6 +54,14 @@ export function getBusinessDateParts(date: Date = new Date()) {
 export function getNormalizedWorkDate(date: Date = new Date()): Date {
   const { year, month, day } = getBusinessDateParts(date);
   return new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
+}
+
+export function getBusinessDayBounds(date = new Date()) {
+  const workDate = getNormalizedWorkDate(date);
+  // Nigeria uses West Africa Time (UTC+1) year-round.
+  const start = new Date(workDate.getTime() - 60 * 60 * 1000);
+  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+  return { workDate, start, end };
 }
 
 /**
@@ -141,4 +146,3 @@ export function calculateShiftDuration(
   const diffMs = clockOut.getTime() - clockIn.getTime();
   return Math.max(0, Math.round(diffMs / (1000 * 60)));
 }
-
