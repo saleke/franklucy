@@ -2,6 +2,11 @@
 
 FrankLucy is a multi-branch beverage distribution console for point of sale, stock receiving and transfers, customer credit, cash-drawer reconciliation, attendance, and audit history. It runs on Next.js, Prisma, and PostgreSQL. Currency is Nigerian naira; operational dates use `Africa/Lagos` (WAT).
 
+## Reviewer walkthrough
+
+- [Watch the 71-second walkthrough (MP4)](https://github.com/saleke/franklucy/releases/download/walkthrough/franklucy-walkthrough.mp4). The captioned recording shows sign-in, a cash checkout, and a stock receipt. In the synthetic inventory ledger, Citrus Soda goes from 48 bottles to 34 after checkout, then to 46 after restocking. No FrankLucy staff account is needed.
+- [View the public PostgreSQL verification run](https://github.com/saleke/franklucy/actions/runs/47319886750) or [browse all CI runs](https://github.com/saleke/franklucy/actions/workflows/postgresql.yml). The workflow applies the migrations to a new PostgreSQL 16 database, runs the service tests, and exercises the production build over HTTP.
+
 ## Local setup
 
 1. Install Node.js 22.13+ or a newer LTS release and create an empty PostgreSQL database.
@@ -29,6 +34,7 @@ Use a separate empty database whose name ends in `_demo` or `_test`. Point **bot
 - On a fresh database, apply migrations and run the owner bootstrap once. On an existing database that predates migrations, back up the database and pause application traffic during the upgrade. Compare its schema with `20261007000000_baseline` on a copy first. If it matches that baseline and has no migration history, record the baseline with `npx prisma migrate resolve --applied 20261007000000_baseline`, then run `npm run db:migrate`. Have an operator review any schema drift before baselining.
 - Check for duplicate open drawers before the upgrade with `SELECT "cashierId", count(*) FROM "CashSession" WHERE "status" = 'OPEN' GROUP BY "cashierId" HAVING count(*) > 1;`. Reconcile any rows returned before migrating. Older payments are assigned to their drawer's branch when a drawer exists, otherwise to the original sale's branch. Historical cross-branch receipts without a drawer may need review.
 - Existing sessions must sign in again after the upgrade. Review existing owner and staff accounts, including accounts created by the retired signup flow. Disable accounts you cannot verify, rotate credentials for retained demo accounts, and generate a new `AUTH_SECRET` for any instance previously using a shared secret. The old public demo password is rejected by the application.
+- If sign-in is temporarily unavailable, check the deployment's runtime logs for `Login API error`. Verify that the production `DATABASE_URL` connects to an active PostgreSQL database, that its migrations are applied, and that `AUTH_SECRET` is set to a fresh random value. A successful build does not check those runtime settings.
 
 ## Operations and verification
 
