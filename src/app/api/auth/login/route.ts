@@ -1,10 +1,15 @@
 import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
-import { verifyPassword, setSessionCookie } from "@/lib/auth";
+import { AuthConfigurationError, validateSessionConfiguration, verifyPassword, setSessionCookie } from "@/lib/auth";
+
+const DATABASE_UNAVAILABLE_CODES = new Set(["P1017", "P2021", "P2022", "P2024", "P2037"]);
+const SIGN_IN_UNAVAILABLE = "Sign-in is temporarily unavailable. Contact your FrankLucy administrator.";
 
 export async function POST(request: Request) {
   try {
-    const { email, password } = await request.json();
+    const body = await request.json().catch(() => null);
+    const { email, password } = body ?? {};
 
     if (typeof email !== "string" || !email.trim() || email.length > 320 ||
         typeof password !== "string" || !password || Buffer.byteLength(password) > 72) {
@@ -14,6 +19,7 @@ export async function POST(request: Request) {
       );
     }
 
+    validateSessionConfiguration();
     const lookup = email.toLowerCase().trim();
     const user = await db.user.findFirst({
       where: {
@@ -97,9 +103,9 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     console.error("Login API error:", error);
-    return NextResponse.json(
-      { error: "An unexpected error occurred during login." },
-      { status: 500 }
-    );
+    const isUnavailable = error instanceof AuthConfigurationError ||
+      error instanceof Prisma.PrismaClientInitializationError ||
+      (error instanceof Prisma.PrismaClientKnownRequestError && DATABASE_UNAVAILABLE_CODES.has(error.code));
+    return NextResponse.json({ error: SIGN_IN_UNAVAILABLE }, { status: isUnavailable ? 503 : 500 });
   }
 }

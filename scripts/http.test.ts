@@ -10,7 +10,7 @@ import bcrypt from "bcryptjs";
 import { initializeRoles } from "../prisma/roles.js";
 import { db } from "../src/lib/db";
 
-async function startTestServer() {
+async function startTestServer(envOverrides: Partial<Pick<NodeJS.ProcessEnv, "AUTH_SECRET" | "DATABASE_URL" | "DIRECT_URL">> = {}) {
   assert.ok(existsSync(".next/BUILD_ID"), "Run npm run build before the HTTP tests.");
   const listener = createServer();
   listener.listen(0, "127.0.0.1");
@@ -21,7 +21,10 @@ async function startTestServer() {
   await new Promise<void>((resolve, reject) => listener.close((error) => error ? reject(error) : resolve()));
 
   const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], {
-    env: { ...process.env, NODE_ENV: "production", AUTH_SECRET: randomBytes(32).toString("hex"), NEXT_TELEMETRY_DISABLED: "1" },
+    env: {
+      ...process.env, NODE_ENV: "production", AUTH_SECRET: randomBytes(32).toString("hex"),
+      NEXT_TELEMETRY_DISABLED: "1", ...envOverrides,
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const stop = async () => {
@@ -114,7 +117,19 @@ test("production sign-in, branch operations and drawer reporting through HTTP", 
   t.after(server.stop);
   const owner = testClient(server.origin);
   assert.equal((await owner.request("/api/customers")).status, 401);
-  assert.equal((await owner.request("/api/auth/register", {})).status, 404);
+  const signup = await owner.request("/signup");
+  assert.equal(signup.status, 200);
+  assert.match(await signup.text(), /Staff accounts are created by a FrankLucy administrator/);
+  const registration = await owner.request("/api/auth/register", {});
+  assert.equal(registration.status, 410);
+  assert.match((await registration.json()).error, /Self-service signup is closed/);
+
+  const invalidLogin = await fetch(`${server.origin}/api/auth/login`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: "null",
+  });
+  assert.equal(invalidLogin.status, 400);
+  const unknownAccount = await owner.request("/api/auth/login", { email: `unknown-${suffix}@example.test`, password });
+  assert.equal(unknownAccount.status, 401);
   await owner.signIn(ownerEmail, password);
 
   const { branch } = await owner.json("/api/settings/branches", { name: "HTTP Test Counter", code: `C${suffix}` });
@@ -190,4 +205,27 @@ test("production sign-in, branch operations and drawer reporting through HTTP", 
   assert.equal(closed.cashVariance, "0");
   await cashier.json("/api/auth/logout", {});
   assert.equal((await cashier.request("/api/customers")).status, 401);
+});
+
+test("sign-in returns 503 when runtime setup is incomplete", { timeout: 30_000 }, async (t) => {
+  const unmigrated = new URL(process.env.DATABASE_URL);
+  unmigrated.searchParams.set("schema", `unmigrated_${randomUUID().replaceAll("-", "")}`);
+  const cases = [
+    { name: "missing signing secret", env: { AUTH_SECRET: "" } },
+    { name: "missing database URL", env: { DATABASE_URL: "", DIRECT_URL: "" } },
+    { name: "unmigrated database schema", env: { DATABASE_URL: unmigrated.href, DIRECT_URL: unmigrated.href } },
+  ];
+
+  for (const { name, env } of cases) {
+    await t.test(name, async (caseContext) => {
+      const server = await startTestServer(env);
+      caseContext.after(server.stop);
+      const response = await testClient(server.origin).request("/api/auth/login", {
+        email: "setup-check@example.test", password: "fixture-password",
+      });
+      assert.equal(response.status, 503);
+      assert.match((await response.json()).error, /Sign-in is temporarily unavailable/);
+      assert.equal(response.headers.has("set-cookie"), false);
+    });
+  }
 });

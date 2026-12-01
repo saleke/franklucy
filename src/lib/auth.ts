@@ -19,13 +19,19 @@ interface SessionPayload {
   expiresAt: number;
 }
 
+export class AuthConfigurationError extends Error {}
+
 function getAuthSecret(): string {
   const secret = process.env.AUTH_SECRET?.trim();
   if (!secret || Buffer.byteLength(secret) < 32 ||
       DISABLED_SECRET_HASHES.has(crypto.createHash("sha256").update(secret).digest("hex"))) {
-    throw new Error("Set AUTH_SECRET to a random secret of at least 32 bytes.");
+    throw new AuthConfigurationError("Set AUTH_SECRET to a random secret of at least 32 bytes.");
   }
   return secret;
+}
+
+export function validateSessionConfiguration(): void {
+  getAuthSecret();
 }
 
 function sessionSignature(encoded: string): string {
@@ -36,11 +42,11 @@ function verifyAndDecodeToken(token: string): SessionPayload | null {
   const [encoded, signature, ...extra] = token.split(".");
   if (!encoded || !signature || extra.length) return null;
 
-  const actual = Buffer.from(signature);
-  const expected = Buffer.from(sessionSignature(encoded));
-  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
-
   try {
+    const actual = Buffer.from(signature);
+    const expected = Buffer.from(sessionSignature(encoded));
+    if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
+
     const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf-8"));
     if (typeof payload?.userId !== "string" || !payload.userId ||
         (payload.branchId !== undefined && typeof payload.branchId !== "string") ||

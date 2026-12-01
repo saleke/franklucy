@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Lock, Mail, AlertCircle, ArrowRight, Eye, EyeOff } from "lucide-react";
 import { BrandLogo } from "@/components/ui/brand-logo";
@@ -24,9 +25,9 @@ export default function LoginPage() {
         body: JSON.stringify({ email: targetEmail, password: targetPass }),
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Authentication failed.");
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setError(data?.error || "Sign-in is temporarily unavailable. Contact your FrankLucy administrator.");
         setIsLoading(false);
         return;
       }
@@ -34,7 +35,7 @@ export default function LoginPage() {
       router.push("/today");
       router.refresh();
     } catch {
-      setError("An unexpected network error occurred.");
+      setError("Could not reach FrankLucy. Check your connection and try again.");
       setIsLoading(false);
     }
   };
@@ -133,7 +134,7 @@ export default function LoginPage() {
 
             <div className="pt-2 text-center">
               <p className="text-xs text-text-secondary">
-                Need an account? Contact your FrankLucy administrator.
+                Need an account? <Link href="/signup" className="text-brand underline">See account setup</Link>.
               </p>
             </div>
           </form>
